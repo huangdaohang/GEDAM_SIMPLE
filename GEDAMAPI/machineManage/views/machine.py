@@ -7,12 +7,67 @@ from django.views.decorators.http import require_http_methods
 from django.core.paginator import Paginator
 from datetime import datetime, timedelta
 from assetManage.serializers import asset_result
+from assetManage.models import *
 from machineManage.models import Machine
 from maintenance.models import *
+from baseinfo.models import ValueDict, ValueDictItem
 from myutils.response import AjaxMsg
 from myutils.tool import check_user_is_admin
 from myutils.about_data_tools import get_panel_add_trend_by_month
 # from myutils.about_asset_tools import *  # 源文件已随完整项目移除
+
+
+def _get_or_create_operation_type(company, value, label):
+    """获取或创建资产日志操作类型字典项（登记/编辑/删除等）"""
+    try:
+        operation_dict_obj = ValueDict.objects.get(
+            company=company,
+            code="asset_log_opreation_type"
+        )
+    except ValueDict.DoesNotExist:
+        operation_dict_obj = ValueDict.objects.create(
+            company=company,
+            name="资产日志操作类型",
+            code="asset_log_opreation_type",
+        )
+    operation_type, _ = ValueDictItem.objects.get_or_create(
+        value_dict=operation_dict_obj,
+        value=value,
+        defaults={"label": label}
+    )
+    return operation_type
+
+
+def _apply_machine_fields(obj, data):
+    """将请求中的设备字段写入 Machine 对象（登记/编辑共用）"""
+    obj.name = data.get("name")
+    obj.code = data.get("code")
+    obj.sequence_number = data.get("sequence_number")
+    obj.rfid = data.get("rfid")
+    obj.description = data.get("description")
+    obj.model = data.get("model")
+    obj.unit = data.get("unit")
+    obj.utilization = data.get("utilization")
+    obj.detail_address = data.get("detail_address")
+    if data.get("assetstatus_id"):
+        obj.assetstatus_id = data.get("assetstatus_id")
+    if data.get("assetcategory_id"):
+        obj.assetcategory_id = data.get("assetcategory_id")
+    if data.get("assetvendor_id"):
+        obj.assetvendor_id = data.get("assetvendor_id")
+    if data.get("assetbrand_id"):
+        obj.assetbrand_id = data.get("assetbrand_id")
+    if data.get("asset_from_id"):
+        obj.asset_from_id = data.get("asset_from_id")
+    if data.get("level_id"):
+        obj.level_id = data.get("level_id")
+    if data.get("parent_id"):
+        obj.parent_id = data.get("parent_id")
+    if data.get("asset_value_level"):
+        obj.asset_value_level = data.get("asset_value_level")
+    # 草稿状态：process_status = "draft" | "done"
+    if data.get("process_status") is not None:
+        obj.is_draft = data.get("process_status") == "draft"
 
 
 # 设备数据增删改查
@@ -158,144 +213,104 @@ def machine_register(request):
     """设备登记"""
     if request.user.is_anonymous or request.user.company is None:
         return AjaxMsg(code=401, msg="请先登录")
-    
-    try:
-        operation_dict_obj = ValueDict.objects.get(
-            company=request.user.company,
-            code="asset_log_opreation_type"
-        )
-        operation_type = ValueDictItem.objects.get(
-            value_dict=operation_dict_obj,
-            value="register"
-        )
-    except ValueDict.DoesNotExist:
-        operation_dict_obj = ValueDict.objects.create(
-            company=request.user.company,
-            name="资产日志操作类型",
-            code="asset_log_opreation_type",
-        )
-        operation_type = ValueDictItem.objects.create(
-            value_dict=operation_dict_obj,
-            label="登记",
-            value="register"
-        )
-    except ValueDictItem.DoesNotExist:
-        operation_dict_obj = ValueDict.objects.get(
-            company=request.user.company,
-            code="asset_log_opreation_type"
-        )
-        operation_type = ValueDictItem.objects.create(
-            value_dict=operation_dict_obj,
-            label="登记",
-            value="register"
-        )
 
-    # 获取备件ID列表
-    if request.json.get("spare_part_ids"):
-        spare_part_ids = request.json.pop("spare_part_ids", [])
-        try:
-            del request.json["spare_part"]
-        except KeyError:
-            pass
-    else:
-        spare_part_ids = []
+    name = request.json.get("name")
+    code = request.json.get("code")
+    if not name or not code:
+        return AjaxMsg(code=400, msg="名称和编码不能为空")
+
+    # (company, code) 有数据库唯一约束（含软删除记录）：
+    # 同编码未删除 → 报错；同编码已删除 → 复活该记录并应用新数据
+    existing = Machine.objects.filter(
+        company=request.user.company,
+        code=code,
+    ).first()
+    if existing and not existing.is_delete:
+        return AjaxMsg(code=406, msg=f"编码 {code} 已存在")
 
     try:
-        request.json["is_machine"] = True
-        # this_obj, log_str = add_asset_record(request.json, request.user)  # myutils.about_asset_tools 已移除
-        return AjaxMsg(code=406, msg="设备登记功能暂不可用：myutils.about_asset_tools 模块已移除")
+        with transaction.atomic():
+            if existing:
+                this_obj = existing
+                this_obj.is_delete = False
+                _apply_machine_fields(this_obj, request.json)
+            else:
+                this_obj = Machine(
+                    company=request.user.company,
+                    is_machine=True,
+                )
+                _apply_machine_fields(this_obj, request.json)
+            this_obj.save()
 
-        # # 更新设备备件配置
-        # update_machine_spare_parts(this_obj, spare_part_ids)
-        #
-        # AssetLog.objects.create(
-        #     asset=this_obj,
-        #     operation_type=operation_type,
-        #     operate_content=log_str,
-        #     operator=request.user,
-        #     operate_time=datetime.now()
-        # )
-        # return AjaxMsg(data={"id": this_obj.id})
+            operation_type = _get_or_create_operation_type(
+                request.user.company, "register", "登记"
+            )
+            AssetLog.objects.create(
+                asset=this_obj,
+                operation_type=operation_type,
+                operator=request.user,
+                operate_time=datetime.now()
+            )
+        return AjaxMsg(data={"id": this_obj.id})
     except Exception as e:
-        return AjaxMsg(code=406, msg=str(e))
-    
+        return AjaxMsg(code=406, msg=f"设备登记失败：{e}")
+
 @require_http_methods(['POST'])
 @csrf_exempt
 def machine_edit(request):
+    """设备编辑"""
     if request.user.is_anonymous or request.user.company is None:
         return AjaxMsg(code=401, msg="请先登录")
-    
+
+    machine_id = request.json.get("id")
+    if not machine_id:
+        return AjaxMsg(code=400, msg="缺少参数id")
+
     try:
-        this_obj = Machine.objects.get(
-            id=request.json.get("id"),
-            # is_delete=False
-        )
+        if request.user.is_superuser:
+            this_obj = Machine.objects.get(
+                id=machine_id,
+                is_delete=False,
+            )
+        else:
+            this_obj = Machine.objects.get(
+                id=machine_id,
+                company=request.user.company,
+                is_delete=False,
+            )
     except Machine.DoesNotExist:
         return AjaxMsg(code=400, msg="数据不存在")
-    
-    try:
-        operation_dict_obj = ValueDict.objects.get(
-            company=request.user.company,
-            code="asset_log_opreation_type"
-        )
-        operation_type = ValueDictItem.objects.get(
-            value_dict=operation_dict_obj,
-            value="edit"
-        )
-    except ValueDict.DoesNotExist:
-        operation_dict_obj = ValueDict.objects.create(
-            company=request.user.company,
-            name="资产日志操作类型",
-            code="asset_log_opreation_type",
-        )
-        operation_type = ValueDictItem.objects.create(
-            value_dict=operation_dict_obj,
-            label="编辑",
-            value="edit"
-        )
-    except ValueDictItem.DoesNotExist:
-        operation_dict_obj = ValueDict.objects.get(
-            company=request.user.company,
-            code="asset_log_opreation_type"
-        )
-        operation_type = ValueDictItem.objects.create(
-            value_dict=operation_dict_obj,
-            label="编辑",
-            value="edit"
-        )
 
-    # 获取备件ID列表
-    if request.json.get("spare_part_ids"):
-        spare_part_ids = request.json.pop("spare_part_ids", [])
-        try:
-            del request.json["spare_part"]
-        except KeyError:
-            pass
-    else:
-        spare_part_ids = []
-    
-    try:
-        return AjaxMsg(code=406, msg="设备编辑功能暂不可用：myutils.about_asset_tools 模块已移除")
+    name = request.json.get("name")
+    code = request.json.get("code")
+    if not name or not code:
+        return AjaxMsg(code=400, msg="名称和编码不能为空")
+    dup = Machine.objects.filter(
+        company=this_obj.company,
+        code=code,
+    ).exclude(id=this_obj.id).first()
+    if dup:
+        if dup.is_delete:
+            return AjaxMsg(code=406, msg=f"编码 {code} 已被已删除设备占用，请更换编码")
+        return AjaxMsg(code=406, msg=f"编码 {code} 已存在")
 
-        # if type(spare_part_ids) != list:
-        #     spare_part_ids = [spare_part_ids]
-        #
-        # log_str = update_asset_record(this_obj, request.json, request.user)  # myutils.about_asset_tools 已移除
-        #
-        # # 更新设备备件配置
-        # update_machine_spare_parts(this_obj, spare_part_ids)
-        #
-        # AssetLog.objects.create(
-        #     asset=this_obj,
-        #     operation_type=operation_type,
-        #     operate_content=log_str,
-        #     operator=request.user,
-        #     operate_time=datetime.now()
-        #     )
+    try:
+        with transaction.atomic():
+            _apply_machine_fields(this_obj, request.json)
+            this_obj.save()
+
+            operation_type = _get_or_create_operation_type(
+                request.user.company, "edit", "编辑"
+            )
+            AssetLog.objects.create(
+                asset=this_obj,
+                operation_type=operation_type,
+                operator=request.user,
+                operate_time=datetime.now()
+            )
+        return AjaxMsg(data={"id": this_obj.id})
     except Exception as e:
-        return AjaxMsg(code=406, msg=str(e))
-
-    return AjaxMsg(data={"id": this_obj.id})
+        return AjaxMsg(code=406, msg=f"设备编辑失败：{e}")
 
 @require_http_methods(['POST'])
 @csrf_exempt

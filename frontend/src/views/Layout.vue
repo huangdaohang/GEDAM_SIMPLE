@@ -38,7 +38,10 @@
 
       <!-- 内容区 -->
       <el-main class="main">
-        <el-card class="content-card" shadow="never">
+        <!-- 已实现功能的菜单 → 渲染对应页面 -->
+        <component :is="currentPage" v-if="selectedMenu && currentPage" class="menu-page" />
+        <!-- 其余菜单 → 占位 -->
+        <el-card v-else class="content-card" shadow="never">
           <el-empty v-if="!selectedMenu" description="请从左侧菜单选择功能" />
           <el-result v-else icon="info" title="仅展示故障诊断功能，其他功能暂未开放">
             <template #sub-title>
@@ -59,6 +62,7 @@ import { UserFilled, ArrowDown } from '@element-plus/icons-vue'
 import request from '../api'
 import { getUser, clearAuth } from '../utils/auth'
 import SidebarMenu from '../components/SidebarMenu.vue'
+import EquipmentAssets from './EquipmentAssets.vue'
 
 const router = useRouter()
 const user = getUser()
@@ -66,8 +70,16 @@ const loading = ref(true)
 const menuTree = ref([])
 const selectedMenu = ref(null)
 
+// 菜单名 → 页面组件注册表：后端菜单数据中 name 对应的已实现页面
+const pageRegistry = {
+  equipmentAssets: EquipmentAssets,
+}
+
 const activeMenuId = computed(() => (selectedMenu.value ? String(selectedMenu.value.id) : ''))
 const selectedMenuTitle = computed(() => selectedMenu.value?.meta?.title || selectedMenu.value?.name)
+const currentPage = computed(() =>
+  selectedMenu.value ? pageRegistry[selectedMenu.value.name] || null : null
+)
 
 // 将接口返回的扁平菜单列表（parent 指向父级 id）构建为树
 function buildMenuTree(menus) {
@@ -172,6 +184,9 @@ onMounted(loadMenus)
 }
 .main {
   background-color: #f0f2f5;
+}
+.menu-page {
+  min-height: 100%;
 }
 .content-card {
   min-height: 100%;
