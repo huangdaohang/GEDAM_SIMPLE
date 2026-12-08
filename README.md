@@ -52,7 +52,7 @@ pip install -r requirements.txt
 
 ### 2. 配置环境变量
 
-编辑 `GEDAMAPI/.env`（已随仓库提供）按需修改：
+复制 `GEDAMAPI/.env.example` 为 `GEDAMAPI/.env` 后按需修改（`.env` 含本机数据库密码，已被 `.gitignore` 忽略，不入库）：
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
