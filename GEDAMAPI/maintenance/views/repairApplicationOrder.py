@@ -111,7 +111,7 @@ def repair_application_order_list(request):
         )
 
     code = request.json.get("code")
-    if name:
+    if code:
         data_query = data_query.filter(
             code__icontains=code
         )
@@ -232,6 +232,11 @@ def repair_application_order_dispatch_task(request):
     application_order_ids = request.json.get("order_id")
     workteam_id = request.json.get("workteam_id")
     excutor_id = request.json.get("excutor_id")
+
+    # 计划完成时间由派单人员填写，必填
+    plan_time = _parse_plan_done_time(request.json.get("plan_done_time"))
+    if not plan_time:
+        return AjaxMsg(code=406, msg="请填写计划完成时间")
 
     # 参数校验
     if not application_order_ids:
@@ -387,9 +392,204 @@ def repair_application_order_dispatch_task(request):
 
                     repair_count += 1
 
-                # 更新报修单状态为"待维修"
+                # 更新报修单状态为"待维修"，并记录派单时填写的计划完成时间
                 order.status = "wait_repair"
+                order.plan_done_time = plan_time
                 order.save()
             except Exception as e:
                 return AjaxMsg(code=500, msg=f"派单失败，{e}")
     return AjaxMsg(code=200, msg=f"成功派单{repair_count}个工单")
+
+def _parse_plan_done_time(value):
+    """解析计划完成时间，支持前端传的多种格式"""
+    if not value:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+    return None
+
+def _generate_order_name(company):
+    """生成故障申请名称：故障申请 + 日期(YYYYMMDD) + 4位流水号，流水号为当天单量+1"""
+    today = datetime.now()
+    today_count = RepairApplicationOrder.objects.filter(
+        company=company,
+        is_delete=False,
+        created_at__date=today.date(),
+    ).count()
+    return f"故障申请{today.strftime('%Y%m%d')}{today_count + 1:04d}"
+
+@require_http_methods(['GET', 'POST'])
+@csrf_exempt
+def repair_application_order_next_name(request):
+    """获取下一个故障申请名称，供前端新增表单默认填充"""
+    if request.user.is_anonymous or request.user.company is None:
+        return AjaxMsg(code=401, msg="请先登录")
+    return AjaxMsg(data={"name": _generate_order_name(request.user.company)})
+
+@require_http_methods(['POST'])
+@csrf_exempt
+def repair_application_order_add(request):
+    """故障申请（报修单）登记"""
+    if request.user.is_anonymous or request.user.company is None:
+        return AjaxMsg(code=401, msg="请先登录")
+
+    name = request.json.get("name")
+    if not name:
+        # 未填名称时自动生成：日期+流水号+故障申请
+        name = _generate_order_name(request.user.company)
+
+    code = request.json.get("code")
+    if not code:
+        # 未填编码时自动生成
+        code = f"BX{datetime.now().strftime('%Y%m%d%H%M%S')}{str(generate_id())[:6].upper()}"
+
+    if RepairApplicationOrder.objects.filter(
+        company=request.user.company,
+        code=code,
+        is_delete=False,
+    ).exists():
+        return AjaxMsg(code=406, msg=f"编码 {code} 已存在")
+
+    machine_ids = request.json.get("machine_ids") or []
+    if type(machine_ids) != list:
+        machine_ids = [machine_ids]
+
+    try:
+        with transaction.atomic():
+            this_obj = RepairApplicationOrder(
+                company=request.user.company,
+                name=name,
+                code=code,
+                status="no_distribution",
+                flow_initiator=request.user,
+                application_organ_id=request.json.get("application_organ_id"),
+                application_organ_type=request.json.get("application_organ_type"),
+                emergency_degree_id=request.json.get("emergency_degree_id"),
+                fault_category_id=request.json.get("fault_category_id"),
+                repair_method_id=request.json.get("repair_method_id"),
+                description=request.json.get("description"),
+                asset_is_machine=True,
+            )
+            this_obj.save()
+
+            # 报修设备明细
+            for mid in machine_ids:
+                if not mid:
+                    continue
+                RepairApplicationOrderDetail.objects.create(
+                    company=request.user.company,
+                    application_order=this_obj,
+                    asset_id=mid,
+                )
+        return AjaxMsg(data={"id": this_obj.id})
+    except Exception as e:
+        return AjaxMsg(code=406, msg=f"故障申请登记失败：{e}")
+
+@require_http_methods(['POST'])
+@csrf_exempt
+def repair_application_order_edit(request):
+    """故障申请（报修单）编辑"""
+    if request.user.is_anonymous or request.user.company is None:
+        return AjaxMsg(code=401, msg="请先登录")
+
+    order_id = request.json.get("id")
+    if not order_id:
+        return AjaxMsg(code=400, msg="缺少参数id")
+
+    try:
+        if request.user.is_superuser:
+            this_obj = RepairApplicationOrder.objects.get(
+                id=order_id,
+                is_delete=False,
+            )
+        else:
+            this_obj = RepairApplicationOrder.objects.get(
+                id=order_id,
+                company=request.user.company,
+                is_delete=False,
+            )
+    except RepairApplicationOrder.DoesNotExist:
+        return AjaxMsg(code=400, msg="数据不存在")
+
+    if this_obj.status != "no_distribution":
+        return AjaxMsg(code=406, msg="已派单的故障申请不能编辑")
+
+    name = request.json.get("name")
+    code = request.json.get("code")
+    if not name or not code:
+        return AjaxMsg(code=400, msg="名称和编码不能为空")
+    if RepairApplicationOrder.objects.filter(
+        company=this_obj.company,
+        code=code,
+        is_delete=False,
+    ).exclude(id=this_obj.id).exists():
+        return AjaxMsg(code=406, msg=f"编码 {code} 已存在")
+
+    try:
+        with transaction.atomic():
+            this_obj.name = name
+            this_obj.code = code
+            this_obj.emergency_degree_id = request.json.get("emergency_degree_id")
+            this_obj.fault_category_id = request.json.get("fault_category_id")
+            this_obj.repair_method_id = request.json.get("repair_method_id")
+            this_obj.description = request.json.get("description")
+            this_obj.application_organ_id = request.json.get("application_organ_id")
+            this_obj.application_organ_type = request.json.get("application_organ_type")
+            this_obj.save()
+
+            # 报修设备明细：仅当请求携带 machine_ids 时更新
+            if "machine_ids" in request.json:
+                machine_ids = request.json.get("machine_ids") or []
+                if type(machine_ids) != list:
+                    machine_ids = [machine_ids]
+                RepairApplicationOrderDetail.objects.filter(
+                    application_order=this_obj
+                ).delete()
+                for mid in machine_ids:
+                    if not mid:
+                        continue
+                    RepairApplicationOrderDetail.objects.create(
+                        company=this_obj.company,
+                        application_order=this_obj,
+                        asset_id=mid,
+                    )
+        return AjaxMsg(data={"id": this_obj.id})
+    except Exception as e:
+        return AjaxMsg(code=406, msg=f"故障申请编辑失败：{e}")
+
+@require_http_methods(['POST'])
+@csrf_exempt
+def repair_application_order_delete(request):
+    """故障申请（报修单）删除"""
+    if request.user.is_anonymous or request.user.company is None:
+        return AjaxMsg(code=401, msg="请先登录")
+
+    id_list = request.json.get("id")
+    if not id_list:
+        return AjaxMsg(code=400, msg="缺少参数id")
+    if type(id_list) != list:
+        id_list = [id_list]
+
+    if request.user.is_superuser:
+        objs = RepairApplicationOrder.objects.filter(
+            id__in=id_list,
+            is_delete=False,
+        )
+    else:
+        objs = RepairApplicationOrder.objects.filter(
+            id__in=id_list,
+            company=request.user.company,
+            is_delete=False,
+        )
+    if objs.count() != len(id_list):
+        return AjaxMsg(code=406, msg="当前用户只能删除本公司的数据")
+
+    if objs.exclude(status="no_distribution").exists():
+        return AjaxMsg(code=406, msg="已派单的故障申请不能删除")
+
+    with transaction.atomic():
+        objs.update(is_delete=True)
+    return AjaxMsg()

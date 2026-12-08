@@ -69,6 +69,10 @@ urlpatterns = [
 
     # 资产报修单接口
     path('repairapplicationorder/list', repair_application_order_list),
+    path('repairapplicationorder/next_name', repair_application_order_next_name),
+    path('repairapplicationorder/add', repair_application_order_add),
+    path('repairapplicationorder/edit', repair_application_order_edit),
+    path('repairapplicationorder/delete', repair_application_order_delete),
     path('repairapplicationorder/dispatch', repair_application_order_dispatch_task),
 
     # 维修工单

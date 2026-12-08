@@ -63,6 +63,7 @@ import request from '../api'
 import { getUser, clearAuth } from '../utils/auth'
 import SidebarMenu from '../components/SidebarMenu.vue'
 import EquipmentAssets from './EquipmentAssets.vue'
+import FaultApplication from './FaultApplication.vue'
 
 const router = useRouter()
 const user = getUser()
@@ -73,6 +74,7 @@ const selectedMenu = ref(null)
 // 菜单名 → 页面组件注册表：后端菜单数据中 name 对应的已实现页面
 const pageRegistry = {
   equipmentAssets: EquipmentAssets,
+  faultApplication: FaultApplication,
 }
 
 const activeMenuId = computed(() => (selectedMenu.value ? String(selectedMenu.value.id) : ''))
