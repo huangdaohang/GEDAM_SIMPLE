@@ -1,0 +1,12 @@
+# GEDAMAPI 依赖清单（Python 3.13，与 conda 环境 py313 已验证版本一致）
+Django~=5.1
+djangorestframework==3.15.2
+djangorestframework-simplejwt==5.3.1
+django-redis==5.4.0
+apscheduler==3.11.2
+pandas==2.3.3
+minio==7.2.20
+PyJWT==2.15.1
+PyMySQL>=1.4,<2
+holidays==0.93
+django-environ==0.14.0

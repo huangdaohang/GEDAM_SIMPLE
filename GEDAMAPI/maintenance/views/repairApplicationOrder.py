@@ -1,0 +1,395 @@
+from django.db.models import Q
+from django.db import transaction
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
+from django.core.paginator import Paginator
+from datetime import datetime, timedelta
+from baseinfo.models import ValueDict, ValueDictItem
+from maintenance.models import *
+from maintenance.signals import maintenance_task_created
+# from flow.models import MyApprovals  # flow 模块已移除
+from organization.models import Company, Department, Workteam, User2Workteam
+from customAuth.models import User
+from myutils.response import AjaxMsg
+from myutils.tool import generate_id, check_user_is_admin
+
+
+@require_http_methods(['GET', 'POST'])
+@csrf_exempt
+def repair_application_order_list(request):
+    page = request.json.get("pageNum", 1)
+    limit = request.json.get("pageSize", 30)
+
+    if request.user.is_anonymous or request.user.company is None:
+        return AjaxMsg(data={
+            "list": [],
+            "total": 0,
+            "pageNum": page,
+            "pageSize": limit
+        })
+
+    data_query = RepairApplicationOrder.objects.filter(
+        company=request.user.company,
+        is_delete=False
+    )
+
+    is_machine = request.json.get("is_machine")
+    if type(is_machine) == bool:
+        data_query = data_query.filter(
+            asset_is_machine=is_machine
+        )
+    else:
+        data_query = data_query.filter(
+            asset_is_machine=True
+        )
+
+    if check_user_is_admin(request.user):
+        pass
+    else:
+        data_query = data_query.filter(
+            Q(flow_initiator=request.user)
+            # | Q(  # flow.MyApprovals 已移除
+            #     Q(approval__id__in=MyApprovals.objects.filter(
+            #         user=request.user,
+            #         approval__form_name__in=["FaultApplication", "AssetFaultApplication"]
+            #     ).values_list("approval_id", flat=True))
+            #     & Q(approval__is_delete=False)
+            #     # & Q(approval__status__in=["submit", "ing", "refuse", "pass"])
+            # )
+        )
+
+    start_time = request.json.get("startTime") or None
+    end_time = request.json.get("endTime") or None
+    if start_time:
+        try:
+            start_time = datetime.strptime(start_time, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            start_time = datetime.strptime(start_time, "%Y-%m-%d")
+        data_query = data_query.filter(
+            created_at__gte=start_time
+        )
+    if end_time:
+        try:
+            end_time = datetime.strptime(end_time, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            end_time = datetime.strptime(end_time, "%Y-%m-%d")
+            end_time += timedelta(days=1)
+        data_query = data_query.filter(
+            created_at__lte=end_time
+        )
+
+    # 报修进度
+    status = request.json.get("status")
+    if status:
+        data_query = data_query.filter(
+            status=status
+        )
+
+    # 审批状态（flow.ApprovalRecord 已移除）
+    # approval_status = request.json.get("approval_status")
+    # if approval_status:
+    #     data_query = data_query.filter(
+    #         approval__status=approval_status
+    #     )
+
+    is_done = request.json.get("is_done")
+    if type(is_done) == bool:
+        # if is_done:
+        #     data_query = data_query.filter(
+        #         approval__status__in=["pass", "refuse", "cancel"]
+        #     )
+        # else:
+        #     data_query = data_query.filter(
+        #         approval__status__in=["draft", "submit", "ing"]
+        #     )
+        pass
+
+    name = request.json.get("name")
+    if name:
+        data_query = data_query.filter(
+            name__icontains=name
+        )
+
+    code = request.json.get("code")
+    if name:
+        data_query = data_query.filter(
+            code__icontains=code
+        )
+
+    emergency_degree_id = request.json.get("emergency_degree_id")
+    if emergency_degree_id:
+        data_query = data_query.filter(emergency_degree_id=emergency_degree_id)
+
+    fault_category_id = request.json.get("fault_category_id")
+    if fault_category_id:
+        data_query = data_query.filter(fault_category_id=fault_category_id)
+
+    repair_method_id = request.json.get("repair_method_id")
+    if repair_method_id:
+        data_query = data_query.filter(repair_method__id=repair_method_id)
+
+    flow_initiator_id = request.json.get("flow_initiator_id")
+    if flow_initiator_id:
+        data_query = data_query.filter(flow_initiator_id=flow_initiator_id)
+
+    data_query = data_query.order_by("-created_at").distinct()
+    data_count = data_query.count()
+    if data_count <= 0:
+        return AjaxMsg(data={
+            "list": [],
+            "total": 0,
+            "pageNum": page,
+            "pageSize": limit
+        })
+
+    data_list = []
+    comp_ids = []
+    dept_ids = []
+    wt_ids = []
+    data_ids = []
+    for item in Paginator(data_query, limit).get_page(page):
+        data_ids.append(item.id)
+        data_i = {
+            "id": item.id,
+            "name": item.name,
+            "code": item.code,
+            "status": item.status,
+            # "approval_id": item.approval_id,  # flow.ApprovalRecord 已移除
+            # "approval_status": item.approval.status if item.approval else None,
+            "flow_initiator_id": item.flow_initiator.id if item.flow_initiator else None,
+            "flow_initiator": item.flow_initiator.nickname if item.flow_initiator else None,
+            "applicationDate": datetime.strftime(item.application_date, "%Y-%m-%d") if item.application_date else None,
+            "application_organ_id": item.application_organ_id,
+            "application_organ_type": item.application_organ_type,
+            "emergency_degree_id": item.emergency_degree.id if item.emergency_degree else None,
+            "emergency_degree_name": item.emergency_degree.name if item.emergency_degree else None,
+            "fault_category_id": item.fault_category.id if item.fault_category else None,
+            "fault_category_name": item.fault_category.name if item.fault_category else None,
+            "repair_method_id": item.repair_method.id if item.repair_method else None,
+            "repair_method_label": item.repair_method.label if item.repair_method else None,
+            "plan_done_time": datetime.strftime(item.plan_done_time, "%Y-%m-%d %H:%M:%S") if item.plan_done_time else None,
+            "actual_done_time": datetime.strftime(item.actual_done_time, "%Y-%m-%d %H:%M:%S") if item.actual_done_time else None,
+            "description": item.description,
+            "created_at": datetime.strftime(item.created_at, "%Y-%m-%d %H:%M:%S"),
+        }
+        data_list.append(data_i)
+        if item.application_organ_type == "company":
+            comp_ids.append(item.application_organ_id)
+        elif item.application_organ_type == "department":
+            dept_ids.append(item.application_organ_id)
+        elif item.application_organ_type == "workteam":
+            wt_ids.append(item.application_organ_id)
+
+    comp_query = Company.objects.filter(id__in=comp_ids).all()
+    comp_dict = {item.id: item.name for item in comp_query}
+    dept_query = Department.objects.filter(id__in=dept_ids).all()
+    dept_dict = {item.id: item.name for item in dept_query}
+    wt_query = Workteam.objects.filter(id__in=wt_ids).all()
+    wt_dict = {item.id: item.name for item in wt_query}
+    task_query = RepairTask.objects.filter(
+        application_order__id__in=data_ids,
+    ).order_by("-created_at").distinct()
+    task_dict = {}
+    for task in task_query:
+        if task.application_order_id not in task_dict:
+            task_dict[task.application_order_id] = task
+        else:
+            continue
+
+    for item in data_list:
+        if item["application_organ_id"] is None:
+            item["application_organ_name"] = None
+        elif item["application_organ_type"] == "company":
+            item["application_organ_name"] = comp_dict.get(item["application_organ_id"], "未知")
+        elif item["application_organ_type"] == "department":
+            item["application_organ_name"] = dept_dict.get(item["application_organ_id"], "未知")
+        elif item["application_organ_type"] == "workteam":
+            item["application_organ_name"] = wt_dict.get(item["application_organ_id"], "未知")
+        else:
+            item["application_organ_name"] = "未知"
+
+        task = task_dict.get(item["id"])
+        if task:
+            item["task_id"] = task.id
+        else:
+            item["task_id"] = None
+
+    return AjaxMsg(data={
+        "list": data_list,
+        "total": data_count,
+        "pageNum": page,
+        "pageSize": limit
+    })
+
+@require_http_methods(['POST'])
+@csrf_exempt
+def repair_application_order_dispatch_task(request):
+    """
+    派单接口：将报修单派发为维修工单
+    支持批量派单，多个报修单可指定同一班组或人员
+    """
+    # 获取参数
+    application_order_ids = request.json.get("order_id")
+    workteam_id = request.json.get("workteam_id")
+    excutor_id = request.json.get("excutor_id")
+
+    # 参数校验
+    if not application_order_ids:
+        return AjaxMsg(code=406, msg="报修单ID不能为空")
+    
+    if type(application_order_ids) != list:
+        application_order_ids = [application_order_ids]
+
+    if not workteam_id:
+        return AjaxMsg(code=406, msg="维修班组id不能为空")
+    
+    orders = RepairApplicationOrder.objects.filter(
+        id__in=application_order_ids,
+        is_delete=False
+    )
+    if orders.count() != len(application_order_ids):
+        return AjaxMsg(code=406, msg="部分报修单不存在")
+    
+    orders = orders.filter(
+        company=request.user.company,
+    )
+    if orders.count() != len(application_order_ids):
+        return AjaxMsg(code=406, msg="用户只能操作本公司的数据")
+    
+    # orders = orders.filter(  # flow.ApprovalRecord 已移除
+    #     approval__status="pass"
+    # )
+    # if orders.count() != len(application_order_ids):
+    #     return AjaxMsg(code=406, msg="部分报修单未通过审批，不能派单")
+
+    args = {"orders": orders}
+
+    # 查询班组
+    try:
+        workteam = Workteam.objects.get(
+            id=workteam_id,
+            company=request.user.company,
+            is_delete=False
+        )
+    except Workteam.DoesNotExist:
+        return AjaxMsg(code=406, msg="维修班组不存在")
+    if workteam.company != request.user.company:
+        return AjaxMsg(code=406, msg="用户只能操作本公司的数据")
+    elif not workteam.enabled:
+        return AjaxMsg(code=406, msg="维修班组已禁用, 不可选择")
+    args["workteam"] = workteam
+
+    # 查询执行人
+    if excutor_id:
+        try:
+            args["excutor"] = User.objects.get(
+                id=excutor_id,
+                company=request.user.company,
+                is_delete=False
+            )
+        except User.DoesNotExist:
+            return AjaxMsg(code=406, msg="维修人员不存在")
+        
+        u2wt =User2Workteam.objects.filter(
+            user=args["excutor"],
+            workteam=args["workteam"],
+        )
+        if not u2wt.exists():
+            return AjaxMsg(code=406, msg="执行人与班组不符")
+    
+    try:
+        order_log_dict = ValueDict.objects.get(
+            company=request.user.company,
+            is_delete=False,
+            code="maintenance_order_log_type"
+        )
+        order_log_type = ValueDictItem.objects.get(
+            value_dict=order_log_dict,
+            value="dispatch"
+        )
+    except ValueDict.DoesNotExist:
+        order_log_dict = ValueDict.objects.create(
+            company=request.user.company,
+            name="维保单日志类型",
+            code="maintenance_order_log_type"
+        )
+        order_log_type = ValueDictItem.objects.create(
+            value_dict=order_log_dict,
+            label="派单",
+            value="dispatch"
+        )
+    except ValueDictItem.DoesNotExist:
+        order_log_dict = ValueDict.objects.get(
+            company=request.user.company,
+            is_delete=False,
+            code="maintenance_order_log_type"
+        )
+        order_log_type = ValueDictItem.objects.create(
+            value_dict=order_log_dict,
+            label="派单",
+            value="dispatch"
+        )
+
+    # 批量创建维修工单
+    repair_count = 0
+    with transaction.atomic():
+        for order in args["orders"]:
+            try:
+                # 查询报修单的资产明细
+                order_details = RepairApplicationOrderDetail.objects.filter(
+                    application_order=order
+                )
+                
+                if not order_details.exists():
+                    return AjaxMsg(code=406, msg=f"报修单【{order.name}】没有资产明细，无法派单")
+                
+                # 为每个资产明细创建一个维修工单
+                for detail in order_details:
+                    # 生成工单编码
+                    task_code = f"RT{datetime.now().strftime('%Y%m%d%H%M%S')}{str(generate_id())[:8].upper()}"
+                    
+                    # 创建维修工单
+                    task_obj = RepairTask.objects.create(
+                        company=request.user.company,
+                        application_order=order,
+                        asset=detail.asset,
+                        asset_is_machine=order.asset_is_machine,
+                        name=f"{order.name}-{detail.asset.name if detail.asset else '未知资产'}-维修工单",
+                        code=task_code,
+                        workteam=args["workteam"],
+                        excutor=args.get("excutor"),
+                        description=request.json.get("description")
+                    )
+
+                    # 触发维保任务创建信号
+                    maintenance_task_created.send(
+                        sender=RepairTask,
+                        task_type="repair",
+                        task_id=task_obj.id,
+                        task_name=task_obj.name,
+                        company=request.user.company,
+                        workteam=args["workteam"],
+                        execute_user=args.get("excutor"),
+                        start_time=task_obj.created_at,
+                        end_time=order.plan_done_time,
+                        description=task_obj.description
+                    )
+
+                    RepairLog.objects.create(
+                        company=request.user.company,
+                        application_order=order,
+                        repair_task=task_obj,
+                        operation_type=order_log_type,
+                        operate_content=f"派单给{args['workteam'].name}，执行人{args.get('excutor')}，资产：{detail.asset.name if detail.asset else '未知资产'}",
+                        operator=request.user,
+                        operate_time=datetime.now(),
+                    )
+
+                    repair_count += 1
+
+                # 更新报修单状态为"待维修"
+                order.status = "wait_repair"
+                order.save()
+            except Exception as e:
+                return AjaxMsg(code=500, msg=f"派单失败，{e}")
+    return AjaxMsg(code=200, msg=f"成功派单{repair_count}个工单")
