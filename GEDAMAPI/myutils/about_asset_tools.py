@@ -6,24 +6,24 @@ from django.contrib.auth import get_user_model
 from assetManage.models import *
 from machineManage.models import Machine, MachineSparePartConfig
 from baseinfo.models import ValueDict, ValueDictItem, AssetVendor, AssetBrand, AssetCategory, AssetStatus, MaintenanceProvider
-from warehouse.models import *
+# from warehouse.models import *  # warehouse 模块已移除
 from organization.models import Company, Department, Workteam
 from .tool import generate_id
 
 
 foreigntable_dict = {
-    "iteminformation_id": ItemInformation,
-    "iteminformation_name": ItemInformation,
+    # "iteminformation_id": ItemInformation,  # warehouse 模块已移除
+    # "iteminformation_name": ItemInformation,  # warehouse 模块已移除
     "assetvendor_id": AssetVendor,
     "assetvendor_name": AssetVendor,
     "assetbrand_id": AssetBrand,
     "assetbrand_name": AssetBrand,
     "assetcategory_id": AssetCategory,
     "assetcategory_name": AssetCategory,
-    "address_id": Address,
-    "address_name": Address,
-    "storagelocation_id": StorageLocation,
-    "storagelocation_name": StorageLocation,
+    # "address_id": Address,  # warehouse 模块已移除
+    # "address_name": Address,  # warehouse 模块已移除
+    # "storagelocation_id": StorageLocation,  # warehouse 模块已移除
+    # "storagelocation_name": StorageLocation,  # warehouse 模块已移除
     "assetstatus_id": AssetStatus,
     "assetstatus_name": AssetStatus,
     "asset_from_id": ValueDictItem,
@@ -58,28 +58,29 @@ no_company_foreign_key = [
 
 # 多层级数据外键
 many_level_foreigntable = [
-    "assetcategory_name", "address_name"
+    "assetcategory_name",
+    # "address_name"  # warehouse 模块已移除
 ]
 
 # 资产信息字段
 asset_cols = [
     "name", 
     "code", 
-    "sequence_number", 
-    "assetstatus", 
-    "rfid", 
-    "description", 
-    "iteminformation",
+    "sequence_number",
+    "assetstatus",
+    "rfid",
+    "description",
+    # "iteminformation",  # warehouse 模块已移除
     "assetcategory",
-    "assetvendor", 
+    "assetvendor",
     "assetbrand",
-    "asset_from", 
+    "asset_from",
     "model",
     "unit",
     "asset_value_level",
-    "address",
+    # "address",  # warehouse 模块已移除
     "detail_address",
-    "storagelocation",
+    # "storagelocation",  # warehouse 模块已移除
     "level",
     "parent"
 ]
@@ -196,108 +197,108 @@ def get_asset_time_value(v):
 def get_asset_foreigntable_value(k, v, default_args, add_asset=True):
     model = foreigntable_dict.get(k)
 
-    # 库位数据值格式：仓库父级名/仓库名-库位编码
-    if k == "storagelocation_name":
-        col = k[:-5]
-        if col in default_args:
-            return col, default_args[col]
-        if not v:
-            return col, None
-        name_list = v.split("-")
-        this_name = name_list[-1]
-        if len(name_list) < 2:
-            obj_query = model.objects.filter(
-                Q(company=default_args["company"])
-                & Q(is_delete=False)
-                & Q(warehouse__isnull=True)
-                & Q(
-                    Q(name__icontains=this_name)
-                    | Q(code__icontains=this_name)
-                )
-            )
-        else:
-            warehouse_full_name = name_list[0]
-            warehouse_name_list = warehouse_full_name.split("/")
-            warehouse_name = warehouse_name_list[-1]
-            if len(warehouse_name_list) < 2:
-                obj_query = model.objects.filter(
-                    Q(company=default_args["company"])
-                    & Q(is_delete=False)
-                    & Q(warehouse__name__icontains=warehouse_name)
-                    & Q(warehouse__parent__isnull=True)
-                    & Q(
-                        Q(name__icontains=this_name)
-                        | Q(code__icontains=this_name)
-                    )
-                )
-            else:
-                basic_parent_name = warehouse_name_list[0]
-                obj_query = model.objects.filter(
-                    Q(company=default_args["company"])
-                    & Q(is_delete=False)
-                    & Q(warehouse__name__icontains=warehouse_name)
-                    & Q(warehouse__basic_parent__name__icontains=basic_parent_name)
-                    & Q(
-                        Q(name__icontains=this_name)
-                        | Q(code__icontains=this_name)
-                    )
-                )
-        obj_exists = obj_query.exists()
-        if obj_exists:
-            obj = obj_query.order_by("-created_at").first()
-            return col, obj
-        elif not obj_exists and add_asset:
-            """
-            如果是在添加资产时未找到库位，如通过excel文件导入，则自动创建库位
-            """
-            basic_obj = None
-            parent_obj = None
-            len_ware = len(name_list) - 1
-            loca_code = name_list[-1]
-            for i, name in enumerate(name_list[:-1]):
-                try:
-                    this_w = Warehouse.objects.get(
-                        Q(company=default_args["company"])
-                        & Q(is_delete=False)
-                        & Q(name=name)
-                    )
-                except Warehouse.DoesNotExist:
-                    this_w = Warehouse.objects.create(
-                        company=default_args["company"],
-                        name=name,
-                        code=generate_id(),
-                        parent=parent_obj,
-                        basic_parent=basic_obj,
-                        # created_by=default_args["created_by"],
-                    )
-                if i == 0:
-                    basic_obj = this_w
-                if i == len_ware - 1:
-                    # 库位编码通常格式为“P_行_列”，检查仓库最大行列是否大于库位行列
-                    la_lo = loca_code.split("_")
-                    if len(la_lo) >= 2:
-                        row = int(la_lo[-2])
-                        col = int(la_lo[-1])
-                        max_row = max(row, this_w.max_row)
-                        max_col = max(col, this_w.max_col)
-                        this_w.max_row = max_row
-                        this_w.max_col = max_col
-                        this_w.save()
-                    else:
-                        pass
-                parent_obj = this_w
-            this_obj = StorageLocation.objects.create(
-                company=default_args["company"],
-                name="库位",
-                code=loca_code,
-                warehouse=parent_obj,
-                # created_by=default_args["created_by"]
-            )
-            return col, this_obj
-        else:
-            raise Exception(f"{k}数据不存在")
-        
-    elif k == "level":
+    # # 库位数据值格式：仓库父级名/仓库名-库位编码  # warehouse 模块已移除
+    # if k == "storagelocation_name":
+    #     col = k[:-5]
+    #     if col in default_args:
+    #         return col, default_args[col]
+    #     if not v:
+    #         return col, None
+    #     name_list = v.split("-")
+    #     this_name = name_list[-1]
+    #     if len(name_list) < 2:
+    #         obj_query = model.objects.filter(
+    #             Q(company=default_args["company"])
+    #             & Q(is_delete=False)
+    #             & Q(warehouse__isnull=True)
+    #             & Q(
+    #                 Q(name__icontains=this_name)
+    #                 | Q(code__icontains=this_name)
+    #             )
+    #         )
+    #     else:
+    #         warehouse_full_name = name_list[0]
+    #         warehouse_name_list = warehouse_full_name.split("/")
+    #         warehouse_name = warehouse_name_list[-1]
+    #         if len(warehouse_name_list) < 2:
+    #             obj_query = model.objects.filter(
+    #                 Q(company=default_args["company"])
+    #                 & Q(is_delete=False)
+    #                 & Q(warehouse__name__icontains=warehouse_name)
+    #                 & Q(warehouse__parent__isnull=True)
+    #                 & Q(
+    #                     Q(name__icontains=this_name)
+    #                     | Q(code__icontains=this_name)
+    #                 )
+    #             )
+    #         else:
+    #             basic_parent_name = warehouse_name_list[0]
+    #             obj_query = model.objects.filter(
+    #                 Q(company=default_args["company"])
+    #                 & Q(is_delete=False)
+    #                 & Q(warehouse__name__icontains=warehouse_name)
+    #                 & Q(warehouse__basic_parent__name__icontains=basic_parent_name)
+    #                 & Q(
+    #                     Q(name__icontains=this_name)
+    #                     | Q(code__icontains=this_name)
+    #                 )
+    #             )
+    #     obj_exists = obj_query.exists()
+    #     if obj_exists:
+    #         obj = obj_query.order_by("-created_at").first()
+    #         return col, obj
+    #     elif not obj_exists and add_asset:
+    #         """
+    #         如果是在添加资产时未找到库位，如通过excel文件导入，则自动创建库位
+    #         """
+    #         basic_obj = None
+    #         parent_obj = None
+    #         len_ware = len(name_list) - 1
+    #         loca_code = name_list[-1]
+    #         for i, name in enumerate(name_list[:-1]):
+    #             try:
+    #                 this_w = Warehouse.objects.get(
+    #                     Q(company=default_args["company"])
+    #                     & Q(is_delete=False)
+    #                     & Q(name=name)
+    #                 )
+    #             except Warehouse.DoesNotExist:
+    #                 this_w = Warehouse.objects.create(
+    #                     company=default_args["company"],
+    #                     name=name,
+    #                     code=generate_id(),
+    #                     parent=parent_obj,
+    #                     basic_parent=basic_obj,
+    #                     # created_by=default_args["created_by"],
+    #                 )
+    #             if i == 0:
+    #                 basic_obj = this_w
+    #             if i == len_ware - 1:
+    #                 # 库位编码通常格式为“P_行_列”，检查仓库最大行列是否大于库位行列
+    #                 la_lo = loca_code.split("_")
+    #                 if len(la_lo) >= 2:
+    #                     row = int(la_lo[-2])
+    #                     col = int(la_lo[-1])
+    #                     max_row = max(row, this_w.max_row)
+    #                     max_col = max(col, this_w.max_col)
+    #                     this_w.max_row = max_row
+    #                     this_w.max_col = max_col
+    #                     this_w.save()
+    #                 else:
+    #                     pass
+    #             parent_obj = this_w
+    #         this_obj = StorageLocation.objects.create(
+    #             company=default_args["company"],
+    #             name="库位",
+    #             code=loca_code,
+    #             warehouse=parent_obj,
+    #             # created_by=default_args["created_by"]
+    #         )
+    #         return col, this_obj
+    #     else:
+    #         raise Exception(f"{k}数据不存在")
+
+    if k == "level":
         col = k
         try:
             value = ValueDictItem.objects.get(
@@ -865,20 +866,20 @@ def add_asset_record(asset_dict, user):
         else:
             continue
         
-    # 从物品档案中取默认信息
-    if inform := default_args.get("iteminformation"):
-        if not default_args.get("assetcategory"):
-            default_args["assetcategory"] = inform.assetcategory
-        if not default_args.get("assetvendor"):
-            default_args["assetvendor"] = inform.assetvendor
-        if not default_args.get("assetbrand"):
-            default_args["assetbrand"] = inform.assetbrand
-        if not default_args.get("address"):
-            default_args["address"] = inform.address
-        
-        default_args["asset_value_level"] = inform.asset_value_level
-        default_args["unit"] = inform.unit
-        default_args["model"] = inform.model
+    # # 从物品档案中取默认信息  # warehouse 模块已移除
+    # if inform := default_args.get("iteminformation"):
+    #     if not default_args.get("assetcategory"):
+    #         default_args["assetcategory"] = inform.assetcategory
+    #     if not default_args.get("assetvendor"):
+    #         default_args["assetvendor"] = inform.assetvendor
+    #     if not default_args.get("assetbrand"):
+    #         default_args["assetbrand"] = inform.assetbrand
+    #     if not default_args.get("address"):
+    #         default_args["address"] = inform.address
+    #
+    #     default_args["asset_value_level"] = inform.asset_value_level
+    #     default_args["unit"] = inform.unit
+    #     default_args["model"] = inform.model
 
     # 自动生成资产编号
     if not default_args.get("code"):
@@ -1392,8 +1393,8 @@ def generate_inventory_details(task, data):
     AssetInventoryOrganRange.objects.filter(inventory_task=task).delete()
     AssetInventoryHolderRange.objects.filter(inventory_task=task).delete()
     AssetInventoryCategoryRange.objects.filter(inventory_task=task).delete()
-    AssetInventoryAddressRange.objects.filter(inventory_task=task).delete()
-    AssetInventoryWarehouseRange.objects.filter(inventory_task=task).delete()
+    # AssetInventoryAddressRange.objects.filter(inventory_task=task).delete()  # warehouse 模块已移除
+    # AssetInventoryWarehouseRange.objects.filter(inventory_task=task).delete()  # warehouse 模块已移除
     
     # 获取基础查询：属于该公司且未删除的资产
     asset_query = Asset.objects.filter(
@@ -1523,27 +1524,27 @@ def generate_inventory_details(task, data):
                 category_id=category_id
             )
     
-    # 根据资产存放位置筛选
-    address_ids = data.get("address_ids", [])
-    if address_ids:
-        asset_query = asset_query.filter(address_id__in=address_ids)
-        for address_id in address_ids:
-            AssetInventoryAddressRange.objects.create(
-                inventory_task=task,
-                address_id=address_id
-            )
-    
-    # 根据仓库筛选
-    warehouse_ids = data.get("warehouse_ids", [])
-    if warehouse_ids:
-        asset_query = asset_query.filter(
-            storagelocation__warehouse_id__in=warehouse_ids
-        )
-        for warehouse_id in warehouse_ids:
-            AssetInventoryWarehouseRange.objects.create(
-                inventory_task=task,
-                warehouse_id=warehouse_id
-            )
+    # # 根据资产存放位置筛选  # warehouse 模块已移除
+    # address_ids = data.get("address_ids", [])
+    # if address_ids:
+    #     asset_query = asset_query.filter(address_id__in=address_ids)
+    #     for address_id in address_ids:
+    #         AssetInventoryAddressRange.objects.create(
+    #             inventory_task=task,
+    #             address_id=address_id
+    #         )
+
+    # # 根据仓库筛选  # warehouse 模块已移除
+    # warehouse_ids = data.get("warehouse_ids", [])
+    # if warehouse_ids:
+    #     asset_query = asset_query.filter(
+    #         storagelocation__warehouse_id__in=warehouse_ids
+    #     )
+    #     for warehouse_id in warehouse_ids:
+    #         AssetInventoryWarehouseRange.objects.create(
+    #             inventory_task=task,
+    #             warehouse_id=warehouse_id
+    #         )
 
     # 取默认盘点状态
     try:
