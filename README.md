@@ -7,6 +7,7 @@
 ```
 .
 ├── GEDAMAPI/    # Django 后端（下文所有命令均以该目录为工作目录）
+├── frontend/    # Vue 3 前端（账号登录 + 菜单导航，功能页为占位）
 ├── README.md
 └── .gitignore
 ```
@@ -24,6 +25,9 @@
 | pandas | 2.3.3（统计报表） |
 | MinIO | 7.2.20（文件上传/下载，可选） |
 | Redis | 配置已就绪但当前代码未使用（预留） |
+| Vue | 3.5（前端） |
+| Vite | 7（前端构建，Node 20.19+） |
+| Element Plus | 2.9（前端 UI 组件库） |
 
 ## 应用模块
 
@@ -75,6 +79,8 @@ python manage.py migrate
 
 ## 启动
 
+### 后端
+
 ```bash
 cd GEDAMAPI
 python manage.py runserver
@@ -82,16 +88,36 @@ python manage.py runserver
 
 后台管理：<http://127.0.0.1:8000/admin/>（超级用户 admin / admin123）
 
+### 前端
+
+```bash
+cd frontend
+npm install        # 首次运行
+npm run dev
+```
+
+访问 <http://localhost:5173>（账号同上）。开发服务器将 `/api` 请求代理到 `http://127.0.0.1:8000`，需先启动后端。
+
+## 使用说明
+
+前后端都启动后，按以下顺序操作（首次运行必须完成第 3 步，否则前端导航无菜单）：
+
+1. **启动后端**：`cd GEDAMAPI && python manage.py runserver`
+2. **启动前端**：`cd frontend && npm run dev`
+3. **在 admin 管理页初始化菜单数据**：
+   1. 浏览器打开 <http://127.0.0.1:8000/admin/>，用超级用户 `admin / admin123` 登录
+   2. 进入 **菜单 管理**：菜单权限———>菜单
+   3. 在 **动作** 下拉框中选择 **初始化菜单和权限数据**，点击 **执行**，即可生成全部菜单数据（数据文件 `rbac/data/init_menu_permission.json`，按 code 幂等更新，可重复执行）
+
+   > 若 Menu 列表为空（全新数据库尚无任何记录），先手动新建一条临时菜单记录，勾选后执行动作，完成后可将临时记录删除。
+4. **登录 Vue 前端**：浏览器打开 <http://localhost:5173>，使用同一账号登录，左侧导航即显示第 3 步生成的菜单（来自 `/api/rbac/routes`）。当前菜单点击后均为"仅展示故障诊断功能，其他功能暂未开放"占位页。
+
 ## API 认证说明
 
 - 登录接口：`POST /api/auth/login`（body 中传 `username` / `password`，返回 JWT access/refresh token）
 - 除白名单路径（登录、登出、routes、selects 等，见 `settings.py` 的 `JWT_WHITELISTED_PATHS` / `RBAC_WHITELISTED_PATHS`）外，请求需携带 `Authorization: Bearer <access_token>`
 - 权限校验：非白名单路径由 RBAC 中间件校验 `user.has_perm(url=path)`，超级用户直接放行
 - 路由前缀：`/api/auth/`、`/api/rbac/`、`/api/organization/`、`/api/baseinfo/`、`/api/assetManage/`、`/api/machineManage/`、`/api/maintenance/`
-
-## 种子数据
-
-- 菜单权限初始化：登录 admin 后台 → 选择 Menu 记录 → 执行 "初始化菜单和权限数据" 动作（数据文件 `rbac/data/init_menu_permission.json`）
 
 ## ⚠️ 注意事项（节选子集的功能损失）
 
