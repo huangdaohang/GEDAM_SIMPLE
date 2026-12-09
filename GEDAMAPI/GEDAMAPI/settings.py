@@ -338,6 +338,12 @@ CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_TRACK_STARTED = True
 
+# AI 网关配置（aiGateway 模块从本文件读取；具体值在 .env 中配置）
+AI_GATEWAY_BASE_URL = os.getenv("AI_GATEWAY_BASE_URL", "http://localhost:11434/v1")
+AI_GATEWAY_API_KEY = os.getenv("AI_GATEWAY_API_KEY", "ollama")
+AI_GATEWAY_MODEL = os.getenv("AI_GATEWAY_MODEL", "qwen3:8b")
+AI_GATEWAY_TIMEOUT = float(os.getenv("AI_GATEWAY_TIMEOUT", "120"))
+
 
 # django默认缓存
 CACHES = {

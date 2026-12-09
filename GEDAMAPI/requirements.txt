@@ -11,3 +11,5 @@ PyMySQL>=1.4,<2
 holidays==0.93
 django-environ==0.14.0
 celery==5.4.0
+openai==1.109.1
+pydantic~=2.14
