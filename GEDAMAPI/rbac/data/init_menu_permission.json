@@ -3888,6 +3888,14 @@
                 "url": "/api/maintenance/faultcategory/edit",
                 "method": "POST",
                 "is_default": false
+            },
+            {
+                "id": "82caf4323b534b85b8911578bfac2f95",
+                "name": "初始化故障配置",
+                "code": "faultconfig_init",
+                "url": "/api/maintenance/faultconfig/init",
+                "method": "POST",
+                "is_default": false
             }
         ]
     },
@@ -6465,6 +6473,14 @@
                 "name": "添加故障缺陷",
                 "code": "add_faultreason",
                 "url": "/api/maintenance/faultreason/add",
+                "method": "POST",
+                "is_default": false
+            },
+            {
+                "id": "e4b3f232fd4a438b86a7fe69e71dfd79",
+                "name": "初始化故障配置",
+                "code": "faultconfig_init",
+                "url": "/api/maintenance/faultconfig/init",
                 "method": "POST",
                 "is_default": false
             }

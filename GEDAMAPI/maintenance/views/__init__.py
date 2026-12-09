@@ -1,6 +1,7 @@
 from .faultCategory import *
 from .faultReason import *
 from .emergencyDegree import *
+from .initFaultConfig import *
 from .repairApplicationOrder import *
 from .repairTask import *
 from .repairStatisticalReport import *

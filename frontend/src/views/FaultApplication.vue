@@ -260,12 +260,13 @@ async function loadOptions() {
   try {
     const [emeRes, catRes, metRes, macRes] = await Promise.all([
       request.post('/maintenance/emergencydegree/selects', {}),
-      request.post('/maintenance/faultcategory/selects', {}),
+      request.post('/maintenance/faultcategory/flat_selects', {}),
       request.post('/baseinfo/valuedict/get_items', { code: 'repair_method' }),
       request.post('/machineManage/machine/selects', {}),
     ])
     emergencyOptions.value = (emeRes.data || []).map((d) => ({ id: d.id, name: d.name }))
-    categoryOptions.value = (catRes.data || []).map((d) => ({ id: d.id, name: d.name }))
+    // flat_selects 返回全部类别（含子类别），用 full_name 展示层级关系
+    categoryOptions.value = (catRes.data || []).map((d) => ({ id: d.id, name: d.full_name || d.name }))
     methodOptions.value = metRes.data || []
     machineOptions.value = macRes.data || []
   } catch {

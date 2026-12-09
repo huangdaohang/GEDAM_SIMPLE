@@ -1,0 +1,257 @@
+{
+  "description": "冲压设备常见故障分类与故障原因初始化数据（按 code 幂等更新，company 为调用接口用户的所属公司）",
+  "emergency_degrees": [
+    {
+      "name": "一般",
+      "code": "normal",
+      "order": 1,
+      "description": "故障不影响生产，可在计划检修时处理"
+    },
+    {
+      "name": "紧急",
+      "code": "urgent",
+      "order": 2,
+      "description": "故障影响生产，需尽快安排维修处理"
+    },
+    {
+      "name": "特急",
+      "code": "critical",
+      "order": 3,
+      "description": "故障导致停机或存在安全风险，需立即处理"
+    }
+  ],
+  "fault_categories": [
+    {
+      "name": "冲压设备",
+      "code": "stamping",
+      "order": 50,
+      "description": "冲压设备常见故障分类根节点",
+      "children": [
+        {
+          "name": "机械系统故障",
+          "code": "stamping_mechanical",
+          "order": 1,
+          "description": "曲轴、连杆、滑块、离合器、制动器等机械部件故障",
+          "fault_reasons": [
+            {
+              "name": "曲轴轴承磨损",
+              "code": "stamp_mech_001",
+              "standard_time_limit": 240,
+              "content": "曲轴转动时有周期性异响，轴承部位温度明显升高，冲压件精度下降",
+              "solution": "停机拆检曲轴轴承，测量径向间隙，超差时更换轴承并按规范配磨轴颈",
+              "enabled": true
+            },
+            {
+              "name": "滑块导轨间隙过大",
+              "code": "stamp_mech_002",
+              "standard_time_limit": 180,
+              "content": "滑块运行晃动，冲压件毛刺增大，模具导向精度下降",
+              "solution": "调整导轨镶条间隙，磨损超差时更换导轨镶板并复测间隙至规范值",
+              "enabled": true
+            },
+            {
+              "name": "离合器打滑",
+              "code": "stamp_mech_003",
+              "standard_time_limit": 120,
+              "content": "曲轴转速下降、冲压无力，离合器部位发热并伴有异味",
+              "solution": "检查摩擦片磨损量，更换摩擦片并调整离合器间隙，检查气源压力",
+              "enabled": true
+            },
+            {
+              "name": "制动器失灵",
+              "code": "stamp_mech_004",
+              "standard_time_limit": 90,
+              "content": "停机时滑块滑移超程，制动距离明显变长",
+              "solution": "调整制动弹簧压力，磨损超限时更换制动带/制动块",
+              "enabled": true
+            },
+            {
+              "name": "连杆轴瓦烧损",
+              "code": "stamp_mech_005",
+              "standard_time_limit": 300,
+              "content": "连杆大头部位温度异常升高，运转噪声增大",
+              "solution": "拆检连杆轴瓦，更换烧损轴瓦并检查润滑系统供油状况",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "name": "液压系统故障",
+          "code": "stamping_hydraulic",
+          "order": 2,
+          "description": "液压泵、液压缸、液压阀等液压元件故障",
+          "fault_reasons": [
+            {
+              "name": "液压缸内泄",
+              "code": "stamp_hyd_001",
+              "standard_time_limit": 240,
+              "content": "系统压力下降、保压失败，液压缸爬行或推力不足",
+              "solution": "更换液压缸密封件，检查缸筒内壁磨损情况，必要时镗缸修复",
+              "enabled": true
+            },
+            {
+              "name": "油泵噪声大",
+              "code": "stamp_hyd_002",
+              "standard_time_limit": 180,
+              "content": "液压泵运转噪声明显增大，伴有压力波动",
+              "solution": "检查吸油滤网堵塞情况，清洗或更换滤芯，检查配油盘磨损",
+              "enabled": true
+            },
+            {
+              "name": "系统油温过高",
+              "code": "stamp_hyd_003",
+              "standard_time_limit": 120,
+              "content": "油箱温度超过规定值，油液粘度下降，动作变慢",
+              "solution": "清洗冷却器并检查冷却水流量，检查油位与油质，必要时更换液压油",
+              "enabled": true
+            },
+            {
+              "name": "液压阀卡滞",
+              "code": "stamp_hyd_004",
+              "standard_time_limit": 90,
+              "content": "换向阀、溢流阀动作失灵，系统动作异常",
+              "solution": "拆洗阀芯并清除杂质，检查弹簧弹性，损坏时更换弹簧或阀体",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "name": "电气系统故障",
+          "code": "stamping_electrical",
+          "order": 3,
+          "description": "主电机、行程开关、PLC、接触器等电气元件故障",
+          "fault_reasons": [
+            {
+              "name": "主电机过载跳闸",
+              "code": "stamp_elec_001",
+              "standard_time_limit": 90,
+              "content": "主电机启动即跳闸或运行中频繁跳闸",
+              "solution": "检查电机绕组绝缘与相间阻值，检查传动系统是否卡滞，调整过载整定值",
+              "enabled": true
+            },
+            {
+              "name": "行程开关失效",
+              "code": "stamp_elec_002",
+              "standard_time_limit": 60,
+              "content": "滑块行程失控或无法到达指定位置",
+              "solution": "更换行程开关并按工艺要求重新调校安装位置",
+              "enabled": true
+            },
+            {
+              "name": "PLC 输入点无信号",
+              "code": "stamp_elec_003",
+              "standard_time_limit": 120,
+              "content": "PLC 输入指示灯不亮，对应功能失效",
+              "solution": "排查现场传感器与接线，测量输入点电压，模块损坏时更换输入模块",
+              "enabled": true
+            },
+            {
+              "name": "接触器触点烧蚀",
+              "code": "stamp_elec_004",
+              "standard_time_limit": 60,
+              "content": "接触器吸合时触点打火，主回路供电不稳定",
+              "solution": "打磨或更换触点，触点烧蚀严重时整体更换接触器",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "name": "气压系统故障",
+          "code": "stamping_pneumatic",
+          "order": 4,
+          "description": "气缸、平衡缸、气动阀等气动元件故障",
+          "fault_reasons": [
+            {
+              "name": "气缸动作迟缓",
+              "code": "stamp_pneu_001",
+              "standard_time_limit": 90,
+              "content": "气缸动作速度明显变慢，到位时间超差",
+              "solution": "检查气源压力与管路泄漏，清洗或更换气动阀，检查气缸密封",
+              "enabled": true
+            },
+            {
+              "name": "平衡缸气压不足",
+              "code": "stamp_pneu_002",
+              "standard_time_limit": 60,
+              "content": "滑块有下滑趋势，平衡缸压力低于规定值",
+              "solution": "补充气源压力并检查平衡缸密封与管路泄漏点",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "name": "润滑系统故障",
+          "code": "stamping_lubrication",
+          "order": 5,
+          "description": "润滑泵、分配器、油路等润滑系统故障",
+          "fault_reasons": [
+            {
+              "name": "润滑泵无压力",
+              "code": "stamp_lub_001",
+              "standard_time_limit": 120,
+              "content": "润滑泵压力表无指示，各润滑点无油",
+              "solution": "检查泵体与吸油管路，清洗堵塞的管路和滤网，损坏时更换润滑泵",
+              "enabled": true
+            },
+            {
+              "name": "润滑点缺油",
+              "code": "stamp_lub_002",
+              "standard_time_limit": 90,
+              "content": "个别润滑点干摩擦产生异响，油量分配不均",
+              "solution": "疏通润滑分配器与油路，检查分配器柱塞，必要时更换分配器",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "name": "控制系统故障",
+          "code": "stamping_control",
+          "order": 6,
+          "description": "数控系统、编码器等控制部件故障",
+          "fault_reasons": [
+            {
+              "name": "数控系统报警",
+              "code": "stamp_ctrl_001",
+              "standard_time_limit": 180,
+              "content": "数控面板出现报警代码，设备停机",
+              "solution": "按报警代码排查参数设置与板卡状态，复位后试运行，必要时更换板卡",
+              "enabled": true
+            },
+            {
+              "name": "编码器信号异常",
+              "code": "stamp_ctrl_002",
+              "standard_time_limit": 150,
+              "content": "滑块位置显示偏差，定位精度下降",
+              "solution": "检查编码器连接线与联轴器，重新标定零点，损坏时更换编码器",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "name": "安全防护故障",
+          "code": "stamping_safety",
+          "order": 7,
+          "description": "光电保护、急停等安全防护装置故障",
+          "fault_reasons": [
+            {
+              "name": "光电保护失效",
+              "code": "stamp_safe_001",
+              "standard_time_limit": 60,
+              "content": "遮挡光幕后设备未停机，安全回路失效",
+              "solution": "校准光幕安装位置，清洁发射接收器镜面，损坏时更换光幕组件",
+              "enabled": true
+            },
+            {
+              "name": "急停按钮失灵",
+              "code": "stamp_safe_002",
+              "standard_time_limit": 30,
+              "content": "按下急停按钮后设备未停止",
+              "solution": "更换急停按钮并检查急停回路接线，测试安全继电器动作",
+              "enabled": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

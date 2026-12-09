@@ -17,6 +17,9 @@ urlpatterns = [
     path('faultreason/delete', fault_reason_delete),
     path('faultreason/selects', fault_reason_selects),
 
+    # 故障配置初始化接口（按 data/init_fault_config.json 生成故障类别和故障原因）
+    path('faultconfig/init', fault_config_init),
+
     # 紧急程度接口
     path('emergencydegree/list', emergency_degree_list),
     path('emergencydegree/add', emergency_degree_add),

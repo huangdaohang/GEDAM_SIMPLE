@@ -64,6 +64,7 @@ import { getUser, clearAuth } from '../utils/auth'
 import SidebarMenu from '../components/SidebarMenu.vue'
 import EquipmentAssets from './EquipmentAssets.vue'
 import FaultApplication from './FaultApplication.vue'
+import RepairConfig from './repairConfig/RepairConfig.vue'
 
 const router = useRouter()
 const user = getUser()
@@ -75,6 +76,7 @@ const selectedMenu = ref(null)
 const pageRegistry = {
   equipmentAssets: EquipmentAssets,
   faultApplication: FaultApplication,
+  repairConfig: RepairConfig,
 }
 
 const activeMenuId = computed(() => (selectedMenu.value ? String(selectedMenu.value.id) : ''))
