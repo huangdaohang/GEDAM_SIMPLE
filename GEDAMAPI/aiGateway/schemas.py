@@ -36,11 +36,10 @@ class FaultDiagnosisInput(BaseModel):
     fault_description: str = Field(..., description="故障现象描述")
     machine_name: str | None = Field(default=None, description="设备名称")
     machine_model: str | None = Field(default=None, description="设备规格型号")
-    fault_category_name: str | None = Field(default=None, description="报修单选择的故障类别")
-    emergency_degree_name: str | None = Field(default=None, description="紧急程度")
 
 
 class FaultDiagnosisOutput(BaseModel):
-    """故障诊断结果：AI 判断的故障具体原因与解决方案"""
+    """故障诊断结果：AI 判断的故障具体原因、故障归类与解决方案"""
     fault_reason: str = Field(..., description="具体故障原因")
+    fault_category: str = Field(..., description="故障原因的归类")
     solution: str = Field(..., description="解决方案")

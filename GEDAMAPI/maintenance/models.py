@@ -243,6 +243,13 @@ REPAIR_ORDER_STATUS_CHOICES = (
     ("done", "完成"),
 )
 
+# AI 诊断知识沉淀状态
+AI_KNOWLEDGE_STATUS_CHOICES = (
+    ("raw", "原始"),
+    ("verified", "已验证"),
+    ("promoted", "已晋升"),
+)
+
 class RepairApplicationOrder(BaseColumnsModel):
     class Meta:
         db_table = "repair_application_order"
@@ -305,8 +312,20 @@ class RepairAIDiagnosis(BaseModel):
     machine_name = models.CharField("设备名称", max_length=128, null=True, blank=True)
     machine_model = models.CharField("设备型号", max_length=128, null=True, blank=True)
     fault_reason = models.TextField("故障原因", null=True, blank=True)
+    fault_category = models.CharField("故障归类", max_length=128, null=True, blank=True)
     solution = models.TextField("解决方案", null=True, blank=True)
+    # 反馈信息：人工复核后最终采用的诊断结论
+    final_fault_reason = models.TextField("最终采用原因", null=True, blank=True)
+    final_fault_category = models.CharField("最终原因归类", max_length=128, null=True, blank=True)
+    final_solution = models.TextField("最终采用的解决方案", null=True, blank=True)
     is_adopted = models.BooleanField("是否已被采纳", default=False)
+    # 知识沉淀状态：原始 -> 已验证 -> 已晋升
+    knowledge_status = models.CharField(
+        "知识状态",
+        max_length=20,
+        choices=AI_KNOWLEDGE_STATUS_CHOICES,
+        default="raw"
+    )
 
     def __str__(self):
         return f"{self.application_order.name} 的AI诊断"

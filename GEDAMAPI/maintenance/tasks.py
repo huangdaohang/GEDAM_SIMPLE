@@ -56,10 +56,6 @@ def get_ai_diagnosis_opinion(order_id):
             fault_description=order.description or "无故障描述",
             machine_name=machine_name,
             machine_model=machine_model,
-            fault_category_name=None,  # 已选类别的报修单在上方已跳过
-            emergency_degree_name=(
-                order.emergency_degree.name if order.emergency_degree else None
-            ),
         ))
 
         diagnosis, created = RepairAIDiagnosis.objects.update_or_create(
@@ -69,6 +65,7 @@ def get_ai_diagnosis_opinion(order_id):
                 "machine_name": machine_name,
                 "machine_model": machine_model,
                 "fault_reason": diagnosis_result.fault_reason,
+                "fault_category": diagnosis_result.fault_category,
                 "solution": diagnosis_result.solution,
                 "is_adopted": False,
             }

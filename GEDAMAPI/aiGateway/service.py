@@ -33,8 +33,6 @@ def diagnose_fault(input_data: FaultDiagnosisInput) -> FaultDiagnosisOutput:
     user_prompt = FAULT_DIAGNOSIS_USER.substitute(
         machine_name=input_data.machine_name or "未知",
         machine_model=input_data.machine_model or "未知",
-        fault_category=input_data.fault_category_name or "未指定",
-        emergency_degree=input_data.emergency_degree_name or "未指定",
         description=input_data.fault_description,
     )
 
@@ -50,8 +48,9 @@ def diagnose_fault(input_data: FaultDiagnosisInput) -> FaultDiagnosisOutput:
     try:
         return FaultDiagnosisOutput.model_validate_json(response.content)
     except ValidationError:
-        # 模型输出非结构化 JSON 时降级：整体作为故障原因
+        # 模型输出非结构化 JSON 时降级：整体作为故障原因，归类未知
         return FaultDiagnosisOutput(
             fault_reason=response.content,
+            fault_category="其他故障",
             solution="",
         )
