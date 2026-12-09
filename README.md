@@ -77,6 +77,8 @@ python manage.py makemigrations
 python manage.py migrate
 ```
 
+> 仓库不提交迁移文件（`.gitignore` 已忽略 `migrations/`），克隆后需先执行 `makemigrations` 从模型生成全部应用的初始迁移，再执行 `migrate` 建表。
+
 ## 启动
 
 ### 后端
