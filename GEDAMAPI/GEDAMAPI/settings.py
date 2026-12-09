@@ -328,6 +328,16 @@ REDIS_CONFIG = {
     "REDIS_QUEUE_PREFIX": 'mqtt:queue:'
 }
 
+# Celery 配置（Redis 作为 broker 和结果后端，使用独立的 Redis DB，与缓存 REDIS_DB 分离）
+CELERY_REDIS_DB = os.getenv('CELERY_REDIS_DB', '9')
+CELERY_BROKER_URL = f"redis://{os.getenv('REDIS_HOST', 'localhost')}:{os.getenv('REDIS_PORT', '6379')}/{CELERY_REDIS_DB}"
+CELERY_RESULT_BACKEND = CELERY_BROKER_URL
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_TASK_TRACK_STARTED = True
+
 
 # django默认缓存
 CACHES = {

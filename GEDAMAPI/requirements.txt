@@ -10,3 +10,4 @@ PyJWT==2.15.1
 PyMySQL>=1.4,<2
 holidays==0.93
 django-environ==0.14.0
+celery==5.4.0
