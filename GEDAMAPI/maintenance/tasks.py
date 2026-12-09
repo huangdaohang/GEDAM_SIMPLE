@@ -67,7 +67,12 @@ def get_ai_diagnosis_opinion(order_id):
                 "fault_reason": diagnosis_result.fault_reason,
                 "fault_category": diagnosis_result.fault_category,
                 "solution": diagnosis_result.solution,
+                # 重新诊断时新结果直接覆盖旧结果，同时清空旧反馈与知识沉淀状态
+                "final_fault_reason": None,
+                "final_fault_category": None,
+                "final_solution": None,
                 "is_adopted": False,
+                "knowledge_status": "raw",
             }
         )
         action = "创建" if created else "更新"

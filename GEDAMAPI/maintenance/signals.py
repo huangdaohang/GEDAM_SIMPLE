@@ -531,17 +531,20 @@ def delete_mymaintenancetask_record(sender, task_id, **kwargs):
 @receiver(post_save, sender=RepairApplicationOrder)
 def trigger_ai_repair_draft_task(sender, instance, created, **kwargs):
     """
-    监听报修单创建（提交）信号
-    事务提交后异步触发获取 AI 诊断意见任务
+    监听报修单保存信号，以下两种情况触发 AI 诊断：
+    1. 新的报修单首次创建（提交）时
+    2. 已存在且尚未派单（no_distribution）的报修单被修改保存时（新诊断结果直接覆盖旧结果）
+    事务提交后异步执行
     """
-    if not created:
+    if not created and instance.status != "no_distribution":
+        # 已派单的报修单修改不再触发 AI 诊断
         return
     try:
         from maintenance.tasks import get_ai_diagnosis_opinion
         transaction.on_commit(
             lambda: get_ai_diagnosis_opinion.delay(str(instance.id))
         )
-        logger.info(f"已触发AI诊断任务：报修单 {instance.code}")
+        logger.info(f"已触发AI诊断任务：报修单 {instance.code}（{'新建' if created else '修改'}）")
     except Exception as e:
-        # broker 不可用等异常不影响报修单创建流程
+        # broker 不可用等异常不影响报修单保存流程
         logger.error(f"触发AI诊断任务失败（报修单 {instance.code}）：{e}")
