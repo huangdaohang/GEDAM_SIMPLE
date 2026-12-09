@@ -273,6 +273,7 @@ class RepairApplicationOrder(BaseColumnsModel):
     application_organ_type = models.CharField("申请组织类型", max_length=10, choices=(("company", "公司"), ("department", "部门"), ("workteam", "班组")), null=True, blank=True)
     emergency_degree = models.ForeignKey("EmergencyDegree", verbose_name="紧急程度", null=True, blank=True, on_delete=models.SET_NULL)
     fault_category = models.ForeignKey("FaultCategory", verbose_name="故障类别", null=True, blank=True, on_delete=models.SET_NULL)
+    fault_reason = models.ForeignKey("FaultReason", verbose_name="故障原因", null=True, blank=True, on_delete=models.SET_NULL)
     repair_method = models.ForeignKey("baseinfo.ValueDictItem", verbose_name="维修方式", null=True, blank=True, on_delete=models.SET_NULL, related_name="repair_application_order_repair_method")
     plan_done_time = models.DateTimeField("计划完成时间", null=True, blank=True)
     actual_done_time = models.DateTimeField("实际完成时间", null=True, blank=True)

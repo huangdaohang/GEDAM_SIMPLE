@@ -30,11 +30,12 @@ def get_ai_diagnosis_opinion(order_id):
 
         # 任务仅在报修单首次创建保存（提交）时由信号触发，此处直接执行
 
-        # 报修单已选择故障类别（异常原因），故障清晰可知，无需 AI 诊断
-        if order.fault_category:
+        # 报修单已选择故障类别或故障原因，故障清晰可知，无需 AI 诊断
+        if order.fault_category or order.fault_reason:
             logger.info(
-                f"AI诊断任务：报修单 {order.code} 已选择故障类别"
-                f"（{order.fault_category.name}），无需 AI 诊断，跳过"
+                f"AI诊断任务：报修单 {order.code} 已选择故障类别/故障原因"
+                f"（{order.fault_category.name if order.fault_category else '无'}"
+                f"/{order.fault_reason.name if order.fault_reason else '无'}），无需 AI 诊断，跳过"
             )
             return None
 

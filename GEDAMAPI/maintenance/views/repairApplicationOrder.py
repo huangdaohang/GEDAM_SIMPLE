@@ -124,6 +124,10 @@ def repair_application_order_list(request):
     if fault_category_id:
         data_query = data_query.filter(fault_category_id=fault_category_id)
 
+    fault_reason_id = request.json.get("fault_reason_id")
+    if fault_reason_id:
+        data_query = data_query.filter(fault_reason_id=fault_reason_id)
+
     repair_method_id = request.json.get("repair_method_id")
     if repair_method_id:
         data_query = data_query.filter(repair_method__id=repair_method_id)
@@ -165,6 +169,8 @@ def repair_application_order_list(request):
             "emergency_degree_name": item.emergency_degree.name if item.emergency_degree else None,
             "fault_category_id": item.fault_category.id if item.fault_category else None,
             "fault_category_name": item.fault_category.name if item.fault_category else None,
+            "fault_reason_id": item.fault_reason.id if item.fault_reason else None,
+            "fault_reason_name": item.fault_reason.name if item.fault_reason else None,
             "repair_method_id": item.repair_method.id if item.repair_method else None,
             "repair_method_label": item.repair_method.label if item.repair_method else None,
             "plan_done_time": datetime.strftime(item.plan_done_time, "%Y-%m-%d %H:%M:%S") if item.plan_done_time else None,
@@ -196,6 +202,14 @@ def repair_application_order_list(request):
         else:
             continue
 
+    # AI 诊断数据（与报修单一对一）
+    diagnosis_query = RepairAIDiagnosis.objects.filter(
+        application_order__id__in=data_ids,
+    ).all()
+    diagnosis_dict = {
+        d.application_order_id: d for d in diagnosis_query
+    }
+
     for item in data_list:
         if item["application_organ_id"] is None:
             item["application_organ_name"] = None
@@ -213,6 +227,17 @@ def repair_application_order_list(request):
             item["task_id"] = task.id
         else:
             item["task_id"] = None
+
+        # AI 诊断数据：无诊断记录时各字段为空
+        diagnosis = diagnosis_dict.get(item["id"])
+        item["ai_fault_reason"] = diagnosis.fault_reason if diagnosis else None
+        item["ai_fault_category"] = diagnosis.fault_category if diagnosis else None
+        item["ai_solution"] = diagnosis.solution if diagnosis else None
+        item["ai_final_fault_reason"] = diagnosis.final_fault_reason if diagnosis else None
+        item["ai_final_fault_category"] = diagnosis.final_fault_category if diagnosis else None
+        item["ai_final_solution"] = diagnosis.final_solution if diagnosis else None
+        item["ai_is_adopted"] = diagnosis.is_adopted if diagnosis else False
+        item["ai_knowledge_status"] = diagnosis.knowledge_status if diagnosis else None
 
     return AjaxMsg(data={
         "list": data_list,
@@ -469,6 +494,7 @@ def repair_application_order_add(request):
                 application_organ_type=request.json.get("application_organ_type"),
                 emergency_degree_id=request.json.get("emergency_degree_id"),
                 fault_category_id=request.json.get("fault_category_id"),
+                fault_reason_id=request.json.get("fault_reason_id"),
                 repair_method_id=request.json.get("repair_method_id"),
                 description=request.json.get("description"),
                 asset_is_machine=True,
@@ -534,6 +560,7 @@ def repair_application_order_edit(request):
             this_obj.code = code
             this_obj.emergency_degree_id = request.json.get("emergency_degree_id")
             this_obj.fault_category_id = request.json.get("fault_category_id")
+            this_obj.fault_reason_id = request.json.get("fault_reason_id")
             this_obj.repair_method_id = request.json.get("repair_method_id")
             this_obj.description = request.json.get("description")
             this_obj.application_organ_id = request.json.get("application_organ_id")

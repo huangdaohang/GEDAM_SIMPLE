@@ -49,8 +49,46 @@
       <el-table-column label="故障类别" width="100" show-overflow-tooltip>
         <template #default="{ row }">{{ row.fault_category_name || '-' }}</template>
       </el-table-column>
+      <el-table-column label="故障原因" width="110" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.fault_reason_name || '-' }}</template>
+      </el-table-column>
       <el-table-column label="维修方式" width="100">
         <template #default="{ row }">{{ row.repair_method_label || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="AI诊断" min-width="210" show-overflow-tooltip>
+        <template #default="{ row }">
+          <template v-if="row.ai_fault_reason">
+            <el-tag v-if="row.ai_fault_category" size="small" type="primary" class="ai-cat-tag">
+              {{ row.ai_fault_category }}
+            </el-tag>
+            <el-tooltip
+              v-if="row.ai_solution"
+              :content="`解决方案：${row.ai_solution}`"
+              placement="top"
+              :show-after="300"
+            >
+              <span class="ai-reason">{{ row.ai_fault_reason }}</span>
+            </el-tooltip>
+            <span v-else class="ai-reason">{{ row.ai_fault_reason }}</span>
+          </template>
+          <span v-else class="ai-empty">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="知识状态" width="110">
+        <template #default="{ row }">
+          <template v-if="row.ai_knowledge_status">
+            <el-tag
+              size="small"
+              :type="knowledgeTagType(row.ai_knowledge_status)"
+            >
+              {{ knowledgeStatusLabels[row.ai_knowledge_status] || row.ai_knowledge_status }}
+            </el-tag>
+            <el-tag v-if="row.ai_is_adopted" size="small" type="success" class="ai-adopted-tag">
+              已采纳
+            </el-tag>
+          </template>
+          <span v-else class="ai-empty">—</span>
+        </template>
       </el-table-column>
       <el-table-column label="申请组织" width="110" show-overflow-tooltip>
         <template #default="{ row }">{{ row.application_organ_name || '-' }}</template>
@@ -122,6 +160,20 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
+            <el-form-item label="故障原因">
+              <el-select
+                v-model="form.fault_reason_id"
+                placeholder="请选择"
+                clearable
+                filterable
+                style="width: 100%"
+                :disabled="!form.fault_category_id && reasonOptions.length === 0"
+              >
+                <el-option v-for="r in reasonOptions" :key="r.id" :label="r.name" :value="r.id" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item label="维修方式">
               <el-select v-model="form.repair_method_id" placeholder="请选择" clearable style="width: 100%">
                 <el-option v-for="m in methodOptions" :key="m.id" :label="m.label" :value="m.id" />
@@ -159,7 +211,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search, Refresh, Plus } from '@element-plus/icons-vue'
 import request from '../api'
@@ -193,9 +245,21 @@ function statusTagType(status) {
   return map[status] || 'info'
 }
 
+// AI 诊断知识状态
+const knowledgeStatusLabels = {
+  raw: '原始',
+  verified: '已验证',
+  promoted: '已晋升',
+}
+function knowledgeTagType(status) {
+  const map = { raw: 'info', verified: 'warning', promoted: 'success' }
+  return map[status] || 'info'
+}
+
 // 下拉选项
 const emergencyOptions = ref([])
 const categoryOptions = ref([])
+const reasonOptions = ref([])
 const methodOptions = ref([])
 const machineOptions = ref([])
 
@@ -214,6 +278,7 @@ const emptyForm = () => ({
   code: '',
   emergency_degree_id: null,
   fault_category_id: null,
+  fault_reason_id: null,
   repair_method_id: null,
   description: '',
   machine_ids: [],
@@ -269,6 +334,20 @@ async function loadOptions() {
     categoryOptions.value = (catRes.data || []).map((d) => ({ id: d.id, name: d.full_name || d.name }))
     methodOptions.value = metRes.data || []
     machineOptions.value = macRes.data || []
+    // 故障原因默认加载全部（未选类别时）
+    loadReasonOptions()
+  } catch {
+    // 错误提示已由拦截器统一处理
+  }
+}
+
+// 加载故障原因下拉（后端 fault_reason_selects；传类别时按类别过滤）
+async function loadReasonOptions(faultCategoryId) {
+  try {
+    const res = await request.post('/maintenance/faultreason/selects', {
+      fault_category_id: faultCategoryId || undefined,
+    })
+    reasonOptions.value = res.data || []
   } catch {
     // 错误提示已由拦截器统一处理
   }
@@ -319,11 +398,30 @@ function openEdit(row) {
     code: row.code,
     emergency_degree_id: row.emergency_degree_id,
     fault_category_id: row.fault_category_id,
+    fault_reason_id: row.fault_reason_id,
     repair_method_id: row.repair_method_id,
     description: row.description,
   })
   dialogVisible.value = true
+  // 按行数据的类别加载故障原因选项（未选类别则加载全部）
+  loadReasonOptions(row.fault_category_id)
 }
+
+// 类别变化时重新加载该类别下的故障原因，并清空不属于该类别的已选原因
+watch(
+  () => form.fault_category_id,
+  (newCategoryId) => {
+    if (!newCategoryId) {
+      loadReasonOptions()
+    } else {
+      loadReasonOptions(newCategoryId)
+      const stillValid = reasonOptions.value.some((r) => r.id === form.fault_reason_id)
+      if (form.fault_reason_id && !stillValid) {
+        form.fault_reason_id = null
+      }
+    }
+  }
+)
 
 // 保存（新增/编辑走不同后端接口）
 async function handleSave() {
@@ -390,5 +488,18 @@ onMounted(() => {
   margin-top: 14px;
   display: flex;
   justify-content: flex-end;
+}
+.ai-cat-tag {
+  margin-right: 6px;
+}
+.ai-reason {
+  color: #606266;
+  font-size: 13px;
+}
+.ai-adopted-tag {
+  margin-left: 6px;
+}
+.ai-empty {
+  color: #c0c4cc;
 }
 </style>

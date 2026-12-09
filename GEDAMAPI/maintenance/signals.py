@@ -534,11 +534,28 @@ def trigger_ai_repair_draft_task(sender, instance, created, **kwargs):
     监听报修单保存信号，以下两种情况触发 AI 诊断：
     1. 新的报修单首次创建（提交）时
     2. 已存在且尚未派单（no_distribution）的报修单被修改保存时（新诊断结果直接覆盖旧结果）
+    例外：
+    - 报修单故障原因外键已有值（故障清晰可知）：不触发 AI 诊断，并删除已有的 AI 诊断记录
+    - 已派单的报修单修改不再触发 AI 诊断
     事务提交后异步执行
     """
     if not created and instance.status != "no_distribution":
         # 已派单的报修单修改不再触发 AI 诊断
         return
+
+    # 故障原因已有值：故障清晰可知，无需 AI 诊断，删除已有的 AI 诊断记录
+    if instance.fault_reason is not None:
+        deleted, _ = RepairAIDiagnosis.objects.filter(
+            application_order=instance
+        ).delete()
+        if deleted:
+            logger.info(
+                f"报修单 {instance.code} 已选择故障原因，删除已有 AI 诊断记录 {deleted} 条，不触发诊断"
+            )
+        else:
+            logger.info(f"报修单 {instance.code} 已选择故障原因，无需 AI 诊断")
+        return
+
     try:
         from maintenance.tasks import get_ai_diagnosis_opinion
         transaction.on_commit(
