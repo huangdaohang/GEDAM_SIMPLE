@@ -532,16 +532,16 @@ def delete_mymaintenancetask_record(sender, task_id, **kwargs):
 def trigger_ai_repair_draft_task(sender, instance, created, **kwargs):
     """
     监听报修单创建（提交）信号
-    事务提交后异步触发 AI 维修工单草稿生成任务
+    事务提交后异步触发获取 AI 诊断意见任务
     """
     if not created:
         return
     try:
-        from maintenance.tasks import generate_ai_repair_draft
+        from maintenance.tasks import get_ai_diagnosis_opinion
         transaction.on_commit(
-            lambda: generate_ai_repair_draft.delay(str(instance.id))
+            lambda: get_ai_diagnosis_opinion.delay(str(instance.id))
         )
-        logger.info(f"已触发AI草稿任务：报修单 {instance.code}")
+        logger.info(f"已触发AI诊断任务：报修单 {instance.code}")
     except Exception as e:
         # broker 不可用等异常不影响报修单创建流程
-        logger.error(f"触发AI草稿任务失败（报修单 {instance.code}）：{e}")
+        logger.error(f"触发AI诊断任务失败（报修单 {instance.code}）：{e}")

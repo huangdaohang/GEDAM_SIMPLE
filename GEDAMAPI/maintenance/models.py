@@ -289,24 +289,27 @@ class RepairApplicationOrderDetail(BaseModel):
     asset = models.ForeignKey("assetManage.Asset", verbose_name="资产", null=True, blank=True, on_delete=models.SET_NULL)
 
 
-class RepairTaskDraft(BaseModel):
+class RepairAIDiagnosis(BaseModel):
     """
-    AI 维修工单草稿
-    与报修单一对一，用于记录 AI 根据报修单故障描述判断出的具体故障原因和解决方案
+    AI 诊断记录
+    与报修单一对一，存放 AI 直接输出的故障原因文本和解决方案，
+    并将报修单关联设备的名称、型号复制一份到本表，为后期 RAG 项目做数据沉淀
     """
     class Meta:
-        db_table = "repair_task_draft"
-        verbose_name = "AI维修工单草稿"
+        db_table = "repair_ai_diagnosis"
+        verbose_name = "AI诊断记录"
         verbose_name_plural = verbose_name
 
     company = models.ForeignKey("organization.Company", verbose_name="所属公司", null=True, blank=True, on_delete=models.SET_NULL)
     application_order = models.OneToOneField("RepairApplicationOrder", verbose_name="报修单", on_delete=models.CASCADE, related_name="ai_task_draft")
-    fault_reason = models.ForeignKey("FaultReason", verbose_name="故障原因", null=True, blank=True, on_delete=models.SET_NULL)
+    machine_name = models.CharField("设备名称", max_length=128, null=True, blank=True)
+    machine_model = models.CharField("设备型号", max_length=128, null=True, blank=True)
+    fault_reason = models.TextField("故障原因", null=True, blank=True)
     solution = models.TextField("解决方案", null=True, blank=True)
     is_adopted = models.BooleanField("是否已被采纳", default=False)
 
     def __str__(self):
-        return f"{self.application_order.name} 的AI草稿"
+        return f"{self.application_order.name} 的AI诊断"
 
 
 class RepairTask(BaseColumnsModel):
