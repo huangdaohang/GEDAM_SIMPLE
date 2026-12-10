@@ -171,6 +171,7 @@ def repair_application_order_list(request):
             "fault_category_name": item.fault_category.name if item.fault_category else None,
             "fault_reason_id": item.fault_reason.id if item.fault_reason else None,
             "fault_reason_name": item.fault_reason.name if item.fault_reason else None,
+            "fault_reason_solution": item.fault_reason.solution if item.fault_reason else None,
             "repair_method_id": item.repair_method.id if item.repair_method else None,
             "repair_method_label": item.repair_method.label if item.repair_method else None,
             "plan_done_time": datetime.strftime(item.plan_done_time, "%Y-%m-%d %H:%M:%S") if item.plan_done_time else None,
@@ -388,6 +389,8 @@ def repair_application_order_dispatch_task(request):
                         code=task_code,
                         workteam=args["workteam"],
                         excutor=args.get("excutor"),
+                        fault_reason=request.json.get("fault_reason"),
+                        solution=request.json.get("solution"),
                         description=request.json.get("description")
                     )
 
@@ -421,6 +424,19 @@ def repair_application_order_dispatch_task(request):
                 order.status = "wait_repair"
                 order.plan_done_time = plan_time
                 order.save()
+
+                # AI 诊断采用反馈：采用时记录最终采用内容并标记已采纳
+                # （knowledge_status 不动，保持 raw，待后期工单验收通过后再变更为已验证）
+                if request.json.get("ai_adopted"):
+                    diagnosis = RepairAIDiagnosis.objects.filter(
+                        application_order=order
+                    ).first()
+                    if diagnosis:
+                        diagnosis.final_fault_reason = request.json.get("ai_final_fault_reason")
+                        diagnosis.final_fault_category = request.json.get("ai_final_fault_category")
+                        diagnosis.final_solution = request.json.get("ai_final_solution")
+                        diagnosis.is_adopted = True
+                        diagnosis.save()
             except Exception as e:
                 return AjaxMsg(code=500, msg=f"派单失败，{e}")
     return AjaxMsg(code=200, msg=f"成功派单{repair_count}个工单")

@@ -47,4 +47,6 @@ class OpenAIClient:
                 completion_tokens=usage.completion_tokens if usage else 0,
             )
         except Exception as e:
-            raise AIGatewayError(f"AI 模型调用失败：{e}") from e
+            raise AIGatewayError(
+                f"AI 模型调用失败：{e}（base_url={self._config.base_url}, model={self._config.model}）"
+            ) from e

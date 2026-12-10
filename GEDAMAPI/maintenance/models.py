@@ -349,7 +349,8 @@ class RepairTask(BaseColumnsModel):
     start_time = models.DateTimeField("开始时间", null=True, blank=True)
     end_time = models.DateTimeField("结束时间", null=True, blank=True)
     excutor = models.ForeignKey("customAuth.User", verbose_name="执行人", null=True, blank=True, on_delete=models.SET_NULL)
-    fault_reason = models.ForeignKey("FaultReason", verbose_name="故障原因", null=True, blank=True, on_delete=models.SET_NULL)
+    fault_reason = models.CharField("故障原因", max_length=500, null=True, blank=True)
+    solution = models.TextField("解决方案", null=True, blank=True)
     cost = models.FloatField("费用", default=0)
     description = models.CharField("描述", max_length=200, null=True, blank=True)
 

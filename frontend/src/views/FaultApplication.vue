@@ -207,6 +207,119 @@
         <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 派单弹框：AI 诊断信息 + 创建维修工单表单 -->
+    <el-dialog
+      v-model="dispatchDialogVisible"
+      :title="`派单：${currentDispatchRow?.name || ''}`"
+      width="680px"
+      destroy-on-close
+    >
+      <!-- AI 诊断信息区（无诊断内容时不显示，直接进入手动创建） -->
+      <div v-if="currentDispatchRow?.ai_fault_reason" class="ai-section">
+        <div class="ai-section-title">AI 诊断信息</div>
+
+        <!-- 只读展示 / 修改后采用时的可编辑态 -->
+        <template v-if="!editingAI">
+          <div class="ai-item">
+            <span class="ai-label">故障归类：</span>{{ aiDisplay().fault_category || '—' }}
+            <el-tag v-if="adoptMode === 'direct'" size="small" type="success" class="ai-adopt-tag">已采用</el-tag>
+            <el-tag v-else-if="adoptMode === 'modified'" size="small" type="warning" class="ai-adopt-tag">已采用（修改）</el-tag>
+          </div>
+          <div class="ai-item"><span class="ai-label">故障原因：</span>{{ aiDisplay().fault_reason }}</div>
+          <div class="ai-item"><span class="ai-label">解决方案：</span>{{ aiDisplay().solution || '—' }}</div>
+        </template>
+        <template v-else>
+          <el-form label-width="80px" class="ai-edit-form">
+            <el-form-item label="故障归类">
+              <el-input v-model="aiEdit.fault_category" />
+            </el-form-item>
+            <el-form-item label="故障原因">
+              <el-input v-model="aiEdit.fault_reason" type="textarea" :rows="2" />
+            </el-form-item>
+            <el-form-item label="解决方案">
+              <el-input v-model="aiEdit.solution" type="textarea" :rows="3" />
+            </el-form-item>
+          </el-form>
+        </template>
+
+        <div class="ai-actions">
+          <el-button size="small" type="primary" @click="adoptDirect">直接采用</el-button>
+          <el-button size="small" type="warning" @click="adoptModified">
+            {{ editingAI ? '确认采用修改内容' : '修改后采用' }}
+          </el-button>
+          <el-button size="small" @click="adoptNone">不采用</el-button>
+        </div>
+      </div>
+
+      <el-divider v-if="currentDispatchRow?.ai_fault_reason" content-position="left">
+        创建维修工单
+      </el-divider>
+
+      <!-- 维修工单表单 -->
+      <el-form ref="dispatchFormRef" :model="dispatchForm" :rules="dispatchRules" label-width="100px">
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="维修班组" prop="workteam_id">
+              <el-select v-model="dispatchForm.workteam_id" placeholder="请选择" filterable style="width: 100%">
+                <el-option v-for="wt in workteamOptions" :key="wt.id" :label="wt.name" :value="wt.id" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="执行人">
+              <el-select v-model="dispatchForm.excutor_id" placeholder="可选" clearable filterable style="width: 100%">
+                <el-option
+                  v-for="u in executorOptions"
+                  :key="u.id"
+                  :label="u.nickname || u.username"
+                  :value="u.id"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="计划完成" prop="plan_done_time">
+              <el-date-picker
+                v-model="dispatchForm.plan_done_time"
+                type="datetime"
+                placeholder="计划完成时间"
+                value-format="YYYY-MM-DD HH:mm:ss"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="故障原因">
+          <el-input
+            v-model="dispatchForm.fault_reason"
+            type="textarea"
+            :rows="2"
+            placeholder="故障原因（由 AI 诊断或故障申请数据自动填充）"
+          />
+        </el-form-item>
+        <el-form-item label="解决方案">
+          <el-input
+            v-model="dispatchForm.solution"
+            type="textarea"
+            :rows="3"
+            placeholder="解决方案（由 AI 诊断或故障申请数据自动填充）"
+          />
+        </el-form-item>
+        <el-form-item label="工单描述">
+          <el-input
+            v-model="dispatchForm.description"
+            type="textarea"
+            :rows="4"
+            placeholder="维修工单描述（可由 AI 诊断内容填充）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dispatchDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="dispatching" @click="submitDispatch">派单</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -369,9 +482,158 @@ async function loadPermissions() {
   }
 }
 
-// 派单（按钮已按权限展示，派单功能暂未接入后端）
+// -------------------- 派单 --------------------
+const dispatchDialogVisible = ref(false)
+const dispatching = ref(false)
+const currentDispatchRow = ref(null)
+const dispatchFormRef = ref()
+const dispatchForm = reactive({
+  workteam_id: null,
+  excutor_id: null,
+  plan_done_time: null,
+  fault_reason: '',
+  solution: '',
+  description: '',
+})
+const dispatchRules = {
+  workteam_id: [{ required: true, message: '请选择维修班组', trigger: 'change' }],
+  plan_done_time: [{ required: true, message: '请选择计划完成时间', trigger: 'change' }],
+}
+const workteamOptions = ref([])
+const executorOptions = ref([])
+
+// AI 诊断采用：'none' 不采用 | 'direct' 直接采用 | 'modified' 修改后采用
+const adoptMode = ref('none')
+const editingAI = ref(false)
+const aiEdit = reactive({ fault_category: '', fault_reason: '', solution: '' })
+
+// 故障申请有清晰原因时：用该故障原因数据的名称和解决方案字段填充工单表单
+function fillFormFromOrderReason() {
+  const row = currentDispatchRow.value
+  dispatchForm.fault_reason = row?.fault_reason_name || ''
+  dispatchForm.solution = row?.fault_reason_solution || ''
+}
+
 function handleDispatch(row) {
-  ElMessage.info(`「${row.name}」派单功能暂未接入，敬请期待`)
+  currentDispatchRow.value = row
+  adoptMode.value = 'none'
+  editingAI.value = false
+  Object.assign(dispatchForm, {
+    workteam_id: null,
+    excutor_id: null,
+    plan_done_time: null,
+    description: '',
+  })
+  fillFormFromOrderReason()
+  dispatchDialogVisible.value = true
+  loadDispatchOptions()
+}
+
+async function loadDispatchOptions() {
+  try {
+    const [wtRes, usRes] = await Promise.all([
+      request.post('/organization/workteam/selects', {}),
+      request.post('/auth/user/selects', {}),
+    ])
+    workteamOptions.value = wtRes.data || []
+    executorOptions.value = usRes.data || []
+  } catch {
+    // 错误提示已由拦截器统一处理
+  }
+}
+
+function aiDisplay() {
+  const row = currentDispatchRow.value
+  if (adoptMode.value === 'modified') {
+    return {
+      fault_category: aiEdit.fault_category,
+      fault_reason: aiEdit.fault_reason,
+      solution: aiEdit.solution,
+    }
+  }
+  return {
+    fault_category: row?.ai_fault_category || '',
+    fault_reason: row?.ai_fault_reason || '',
+    solution: row?.ai_solution || '',
+  }
+}
+
+function formatAiContent(content) {
+  return `故障归类：${content.fault_category || '无'}\n故障原因：${content.fault_reason}\n解决方案：${content.solution || '无'}`
+}
+
+// 1、直接采用：AI 诊断内容（最终采用原因/方案）填充到工单表单
+function adoptDirect() {
+  adoptMode.value = 'direct'
+  editingAI.value = false
+  const content = aiDisplay()
+  dispatchForm.fault_reason = content.fault_reason
+  dispatchForm.solution = content.solution
+  dispatchForm.description = formatAiContent(content)
+}
+
+// 2、修改后采用：先编辑 AI 内容，确认后将修改内容填充到工单表单
+function adoptModified() {
+  if (!editingAI.value) {
+    editingAI.value = true
+    const row = currentDispatchRow.value
+    aiEdit.fault_category = row?.ai_fault_category || ''
+    aiEdit.fault_reason = row?.ai_fault_reason || ''
+    aiEdit.solution = row?.ai_solution || ''
+    return
+  }
+  adoptMode.value = 'modified'
+  editingAI.value = false
+  const content = aiDisplay()
+  dispatchForm.fault_reason = content.fault_reason
+  dispatchForm.solution = content.solution
+  dispatchForm.description = formatAiContent(content)
+}
+
+// 3、不采用：清空 AI 填充内容；若故障申请有清晰原因则回填该原因数据
+function adoptNone() {
+  adoptMode.value = 'none'
+  editingAI.value = false
+  dispatchForm.description = ''
+  fillFormFromOrderReason()
+}
+
+// 派单提交：调用后端 dispatch 接口创建维修工单
+async function submitDispatch() {
+  try {
+    await dispatchFormRef.value.validate()
+  } catch {
+    return
+  }
+  dispatching.value = true
+  try {
+    const row = currentDispatchRow.value
+    const payload = {
+      order_id: row.id,
+      workteam_id: dispatchForm.workteam_id,
+      excutor_id: dispatchForm.excutor_id,
+      plan_done_time: dispatchForm.plan_done_time,
+      fault_reason: dispatchForm.fault_reason,
+      solution: dispatchForm.solution,
+      description: dispatchForm.description,
+    }
+    // AI 诊断采用反馈（仅当该报修单有 AI 诊断且用户选择了采用）
+    if (row.ai_fault_reason && adoptMode.value !== 'none') {
+      const content = aiDisplay()
+      payload.ai_adopted = true
+      payload.ai_final_fault_reason = content.fault_reason
+      payload.ai_final_fault_category = content.fault_category
+      payload.ai_final_solution = content.solution
+    }
+    await request.post('/maintenance/repairapplicationorder/dispatch', payload)
+    ElMessage.success('派单成功')
+    dispatchDialogVisible.value = false
+    loadList()
+  } catch {
+    // 错误提示已由拦截器统一处理
+  } finally {
+    dispatching.value = false
+  }
 }
 
 // 新增：打开表单时从后端获取默认名称（日期+流水号+故障申请）
@@ -501,5 +763,35 @@ onMounted(() => {
 }
 .ai-empty {
   color: #c0c4cc;
+}
+.ai-section {
+  background: #f5f7fa;
+  border-radius: 6px;
+  padding: 12px 14px;
+  margin-bottom: 4px;
+}
+.ai-section-title {
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 8px;
+}
+.ai-item {
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.ai-label {
+  color: #909399;
+}
+.ai-edit-form {
+  margin-top: 4px;
+}
+.ai-actions {
+  margin-top: 10px;
+  display: flex;
+  gap: 8px;
+}
+.ai-adopt-tag {
+  margin-left: 8px;
 }
 </style>
