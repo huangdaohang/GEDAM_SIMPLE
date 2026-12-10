@@ -1,0 +1,154 @@
+# GEDAM 项目编排：前端 + 后端 + Celery + MySQL + Redis + MinIO + Ollama
+# 首次启动说明：
+#   1. docker compose up -d --build
+#   2. Ollama 容器首次启动会自动拉取 qwen3:8b / nomic-embed-text（约 6GB，耗时取决于网络）
+#   3. 前端: http://localhost:80  后端: http://localhost:8000  MinIO 控制台: http://localhost:9001
+#   4. 初始化菜单数据：登录 admin 后台执行“初始化菜单和权限数据”动作（admin / admin123）
+#
+# 端口说明：MinIO 端口与后端 .env 中 MINIO_ENDPOINT 的端口保持一致（默认 9000），
+# 如需调整：在 compose 所在目录创建 .env 写入 MINIO_PORT=xxxx，或运行前设置环境变量 MINIO_PORT
+
+x-backend-env: &backend-env
+  DB_HOST: mysql
+  DB_PORT: "3306"
+  DB_NAME: gedam
+  DB_USER: root
+  DB_PASSWORD: root
+  TIME_ZONE: Asia/Shanghai
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_DB: "10"
+  CELERY_REDIS_DB: "9"
+  AI_GATEWAY_BASE_URL: http://ollama:11434/v1
+  AI_GATEWAY_API_KEY: ollama
+  AI_GATEWAY_MODEL: qwen3:8b
+  AI_GATEWAY_EMBEDDING_MODEL: nomic-embed-text
+  AI_GATEWAY_TIMEOUT: "300"
+  AI_GATEWAY_CHROMA_PATH: /app/chroma_data
+  MINIO_ENDPOINT: minio:${MINIO_PORT:-9000}
+  MINIO_ACCESS_KEY: minioadmin
+  MINIO_SECRET_KEY: minioadmin
+  MINIO_BUCKET_NAME: dydgedam
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: gedam-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: gedam
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks: [gedam-net]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: gedam-redis
+    ports:
+      - "6379:6379"
+    networks: [gedam-net]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio
+    container_name: gedam-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      # 与后端 .env 的 MINIO_ENDPOINT 端口保持一致（默认 9000，可用 MINIO_PORT 覆盖）
+      - "${MINIO_PORT:-9000}:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks: [gedam-net]
+
+  ollama:
+    image: ollama/ollama
+    container_name: gedam-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks: [gedam-net]
+    # 首次启动自动拉取所需模型（已存在则秒过）；模型较大，可注释此命令改为手动进入容器执行 ollama pull
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        ollama serve &
+        sleep 5
+        ollama pull qwen3:8b
+        ollama pull nomic-embed-text
+        wait
+
+  backend:
+    build: ./GEDAMAPI
+    container_name: gedam-backend
+    environment:
+      <<: *backend-env
+    volumes:
+      - chroma_data:/app/chroma_data
+    ports:
+      - "8000:8000"
+    networks: [gedam-net]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      ollama:
+        condition: service_started
+
+  celery-worker:
+    build: ./GEDAMAPI
+    container_name: gedam-celery-worker
+    command: celery -A GEDAMAPI worker -l info -P solo
+    environment:
+      <<: *backend-env
+    volumes:
+      - chroma_data:/app/chroma_data
+    networks: [gedam-net]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+
+  frontend:
+    build: ./frontend
+    container_name: gedam-frontend
+    ports:
+      - "80:80"
+    networks: [gedam-net]
+    depends_on:
+      - backend
+
+networks:
+  gedam-net:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  minio_data:
+  ollama_data:
+  chroma_data:

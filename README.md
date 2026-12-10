@@ -1,13 +1,19 @@
 # GEDAM — 工业物联网资产管理系统
 
-从完整工业物联网项目中节选出的子集，包含资产管理、设备管理、维保计划、组织架构、RBAC 权限、自定义 JWT 认证等核心模块。后续将在此基础上添加 AI 推理功能与前端代码。
+从完整工业物联网项目中节选出的子集，包含资产管理、设备管理、维保计划、组织架构、RBAC 权限、自定义 JWT 认证等核心模块，并在此基础上实现了 **AI 故障诊断**（本地大模型推理 + RAG 向量检索知识沉淀）与 **Vue 3 前端**（故障申请、维修配置、维修工单全流程）。
 
 ## 目录结构
 
 ```
 .
-├── GEDAMAPI/    # Django 后端（下文所有命令均以该目录为工作目录）
-├── frontend/    # Vue 3 前端（账号登录 + 菜单导航 + 设备资产增删改查）
+├── GEDAMAPI/            # Django 后端（下文所有命令均以该目录为工作目录）
+│   ├── aiGateway/       # AI 推理适配层（OpenAI SDK + pydantic 契约 + prompt 模板 + Chroma 向量库）
+│   ├── Dockerfile       # 后端容器镜像
+│   └── entrypoint.sh    # 容器启动入口（自动 makemigrations + migrate）
+├── frontend/            # Vue 3 前端（账号登录 + 菜单导航 + 故障申请/维修配置/维修工单等页面）
+│   ├── Dockerfile       # 前端多阶段构建（Node 编译 + nginx 托管）
+│   └── nginx.conf       # nginx 静态托管 + /api 反向代理
+├── docker-compose.yml   # 一键编排：前端+后端+Celery+MySQL+Redis+MinIO+Ollama
 ├── README.md
 └── .gitignore
 ```
@@ -24,10 +30,16 @@
 | APScheduler | 3.11.2（每日 06:00 自动生成维保任务，随进程启动） |
 | pandas | 2.3.3（统计报表） |
 | MinIO | 7.2.20（文件上传/下载，可选） |
-| Redis | 配置已就绪但当前代码未使用（预留） |
+| Redis | 7（Django 缓存 + Celery broker，DB 10/9 分离） |
+| Celery | 5.4（异步任务：AI 诊断、Chroma 向量同步） |
+| Ollama | 本地大模型（qwen3:8b 推理 + nomic-embed-text 向量化） |
+| ChromaDB | 1.5.9（本地持久化向量库，RAG 检索） |
+| openai | 1.109.1（OpenAI 兼容 SDK） |
+| pydantic | 2.14（请求/响应结构化契约） |
 | Vue | 3.5（前端） |
 | Vite | 7（前端构建，Node 20.19+） |
 | Element Plus | 2.9（前端 UI 组件库） |
+| Docker | 20+（compose 一键部署全栈） |
 
 ## 应用模块
 
@@ -64,8 +76,15 @@ pip install -r requirements.txt
 | DB_NAME | gedam | 数据库名 |
 | DB_USER / DB_PASSWORD | root / root | 数据库账号 |
 | TIME_ZONE | Asia/Shanghai | 时区 |
-| REDIS_HOST / REDIS_PORT / REDIS_DB | 127.0.0.1 / 6379 / 10 | Redis（预留，当前未使用） |
+| REDIS_HOST / REDIS_PORT / REDIS_DB | 127.0.0.1 / 6379 / 10 | Redis（Django 缓存） |
+| CELERY_REDIS_DB | 9 | Celery broker 使用的 Redis DB（与缓存 DB 分离） |
 | MINIO_ENDPOINT / MINIO_ACCESS_KEY / MINIO_SECRET_KEY / MINIO_BUCKET_NAME | localhost:9000 / minioadmin / minioadmin / dydgedam | MinIO 对象存储（仅文件接口使用，未启动时仅打印警告） |
+| AI_GATEWAY_BASE_URL | http://localhost:11434/v1 | AI 网关地址（OpenAI 兼容接口） |
+| AI_GATEWAY_API_KEY | ollama | AI 网关密钥 |
+| AI_GATEWAY_MODEL | qwen3:8b | 推理模型名 |
+| AI_GATEWAY_EMBEDDING_MODEL | nomic-embed-text | 向量化模型名 |
+| AI_GATEWAY_TIMEOUT | 120 | AI 调用超时（秒） |
+| AI_GATEWAY_CHROMA_PATH | GEDAMAPI/chroma_data | Chroma 向量库本地存储路径 |
 
 ### 3. 初始化数据库
 
@@ -79,7 +98,11 @@ python manage.py migrate
 
 > 仓库不提交迁移文件（`.gitignore` 已忽略 `migrations/`），克隆后需先执行 `makemigrations` 从模型生成全部应用的初始迁移，再执行 `migrate` 建表。
 
-## 启动
+## 启动（本地开发）
+
+### 依赖服务
+
+本地开发需先启动 MySQL、Redis、MinIO（可选）、Ollama（AI 诊断必需，模型：`qwen3:8b`、`nomic-embed-text`）。也可直接用下文的 `docker compose` 起全栈。
 
 ### 后端
 
@@ -90,6 +113,13 @@ python manage.py runserver
 
 后台管理：<http://127.0.0.1:8000/admin/>（超级用户 admin / admin123）
 
+### Celery worker（AI 诊断/向量同步异步任务，必需）
+
+```bash
+cd GEDAMAPI
+celery -A GEDAMAPI worker -l info -P solo   # Windows 需 -P solo
+```
+
 ### 前端
 
 ```bash
@@ -99,6 +129,21 @@ npm run dev
 ```
 
 访问 <http://localhost:5173>（账号同上）。开发服务器将 `/api` 请求代理到 `http://127.0.0.1:8000`，需先启动后端。
+
+## Docker 一键部署
+
+项目根目录提供 `docker-compose.yml`，包含全部服务：**frontend（nginx:80）、backend（:8000）、celery-worker、mysql、redis、minio（:9000/:9001 控制台）、ollama**。
+
+```bash
+# 项目根目录
+docker compose up -d --build
+```
+
+- 首次启动 Ollama 容器会自动拉取 `qwen3:8b` 与 `nomic-embed-text`（约 6GB，耗时取决于网络）
+- MinIO 端口与后端 `MINIO_ENDPOINT` 保持一致（默认 9000），调整方式：compose 同目录建 `.env` 写入 `MINIO_PORT=xxxx`
+- 容器启动时后端 entrypoint 自动执行 `makemigrations` + `migrate`（迁移文件不入库，容器内从模型生成）
+- 访问：前端 <http://localhost>、后端 <http://localhost:8000>、MinIO 控制台 <http://localhost:9001>
+- 首次使用仍需在 admin 后台初始化菜单数据（见下文使用说明第 3 步）
 
 ## 使用说明
 
@@ -114,9 +159,27 @@ npm run dev
    > 若 Menu 列表为空（全新数据库尚无任何记录），先手动新建一条临时菜单记录，勾选后执行动作，完成后可将临时记录删除。
 4. **登录 Vue 前端**：浏览器打开 <http://localhost:5173>，使用同一账号登录，左侧导航即显示第 3 步生成的菜单（来自 `/api/rbac/routes`）。目前已实现（真实调用后端接口）：
    - "设备管理 → 设备信息 → 设备资产"：设备增删改查
-   - "设备管理 → 维修维护 → 故障申请"：故障申请增删改查
-   
+   - "设备管理 → 维修维护 → 故障申请"：故障申请增删改查、**AI 诊断**（本地大模型推理 + RAG 检索复用）、派单
+   - "设备管理 → 维修维护 → 维修配置"：故障类别/故障原因/紧急程度管理、冲压故障配置一键初始化
+   - "设备管理 → 维修维护 → 维修工单"：工单列表/详情/开始/执行/结束/验收全生命周期
+
    其余菜单点击后均为"仅展示故障诊断功能，其他功能暂未开放"占位页。
+
+## AI 故障诊断与 RAG 知识沉淀
+
+故障申请提交后自动进入诊断流程（未选择故障原因时）：
+
+```
+故障申请创建/修改
+  → ① 向量检索已有故障原因（Chroma fault_reason 集合）
+  → ② 检索已验证的历史诊断（Chroma verified_diagnosis 集合 + 同/相似型号粗筛）
+  → ③ 均未命中 → 异步调用本地大模型推理（aiGateway → Ollama qwen3:8b）
+```
+
+- 检索命中结果写入 `RepairRetrievalRecord`（不覆盖诊断记录），前端派单弹窗可"采用该记录"或"直接使用AI诊断"
+- AI 诊断记录（`RepairAIDiagnosis`）知识状态机：**raw（原始）→ 采用（is_adopted）→ verified（验收通过）→ promoted（后期晋升知识库）**
+- 验收通过且被采纳的诊断自动向量化同步进 Chroma，供后续故障检索复用
+- 相关接口：`POST /api/maintenance/aidiagnosis/by_order`（按报修单 id 直接触发 AI 诊断，RBAC 白名单）
 
 ## API 认证说明
 

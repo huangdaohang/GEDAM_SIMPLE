@@ -19,9 +19,11 @@ import environ
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# 读取 .env 环境变量文件（位于项目根目录 GEDAMAPI/.env）
+# 读取 .env 环境变量文件（位于项目根目录 GEDAMAPI/.env；容器/克隆环境可能不存在，需兼容）
 env = environ.Env()
-environ.Env.read_env(BASE_DIR / ".env")
+_env_file = BASE_DIR / ".env"
+if _env_file.exists():
+    environ.Env.read_env(_env_file)
 
 
 # Quick-start development settings - unsuitable for production
