@@ -220,10 +220,10 @@
       width="680px"
       destroy-on-close
     >
-      <!-- 向量检索记录区（无检索记录时不显示） -->
+      <!-- 向量检索结果卡片（在上） -->
       <div v-if="retrievalRecord" class="ai-section">
         <div class="ai-section-title">
-          向量检索记录
+          相似历史记录
           <el-tag size="small" :type="retrievalRecord.source_type === 'fault_reason' ? 'success' : 'primary'" class="ai-adopt-tag">
             {{ retrievalRecord.source_type === 'fault_reason' ? '已有故障原因' : '已验证诊断' }}
           </el-tag>
@@ -239,14 +239,23 @@
         <div class="ai-item"><span class="ai-label">解决方案：</span>{{ retrievalRecord.solution || '—' }}</div>
         <div class="ai-actions">
           <el-button size="small" type="primary" :loading="adoptingRetrieval" @click="adoptRetrieval">
-            采用检索记录
+            采用该记录
+          </el-button>
+          <el-button size="small" type="primary" plain :loading="requestingAi" @click="handleDirectAiDiagnosis">
+            直接使用AI诊断
           </el-button>
         </div>
       </div>
+      <!-- 无检索记录时仅保留直接诊断按钮 -->
+      <div v-else class="ai-actions ai-direct-bar">
+        <el-button size="small" type="primary" :loading="requestingAi" @click="handleDirectAiDiagnosis">
+          直接使用AI诊断
+        </el-button>
+      </div>
 
-      <!-- AI 诊断信息区（无诊断内容时不显示，直接进入手动创建） -->
+      <!-- AI 诊断结果卡片（在下） -->
       <div v-if="currentDispatchRow?.ai_fault_reason" class="ai-section">
-        <div class="ai-section-title">AI 诊断信息</div>
+        <div class="ai-section-title">AI 诊断结果</div>
 
         <!-- 只读展示 / 修改后采用时的可编辑态 -->
         <template v-if="!editingAI">
@@ -550,6 +559,28 @@ const aiEdit = reactive({ fault_category: '', fault_reason: '', solution: '' })
 const retrievalRecord = computed(() => currentDispatchRow.value?.retr_records?.[0] || null)
 const adoptedRetrieval = ref(false)
 const adoptingRetrieval = ref(false)
+
+// 直接使用 AI 诊断：调用后端接口生成诊断，并用新结果更新当前行数据（AI 诊断结果卡片随之刷新）
+const requestingAi = ref(false)
+
+async function handleDirectAiDiagnosis() {
+  const row = currentDispatchRow.value
+  if (!row) return
+  requestingAi.value = true
+  try {
+    const res = await request.post('/maintenance/aidiagnosis/by_order', { id: row.id })
+    const data = res.data || {}
+    row.ai_fault_reason = data.fault_reason
+    row.ai_fault_category = data.fault_category
+    row.ai_solution = data.solution
+    row.ai_knowledge_status = data.knowledge_status
+    ElMessage.success('AI 诊断完成')
+  } catch {
+    // 错误提示已由拦截器统一处理
+  } finally {
+    requestingAi.value = false
+  }
+}
 
 // 采用检索命中记录：
 // - 已有故障原因：将原因 id 更新到故障申请，并把原因名称和解决方案填充到工单表单
@@ -867,6 +898,9 @@ onMounted(() => {
   margin-top: 10px;
   display: flex;
   gap: 8px;
+}
+.ai-direct-bar {
+  margin: 0 0 10px;
 }
 .ai-adopt-tag {
   margin-left: 8px;

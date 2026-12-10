@@ -234,6 +234,9 @@ RBAC_WHITELISTED_PATHS = [
     r"/api/file/upload",
     r"/api/baseinfo/calenderholiday/list",
 
+    # AI 诊断（按报修单 id 直接调用 AI 推理生成诊断记录）
+    r"/api/maintenance/aidiagnosis/by_order",
+
     # 流程相关
     r"/api/flow/approval/init",
     r"/api/flow/approval/edit",

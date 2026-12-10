@@ -20,6 +20,9 @@ urlpatterns = [
     # 故障配置初始化接口（按 data/init_fault_config.json 生成故障类别和故障原因）
     path('faultconfig/init', fault_config_init),
 
+    # AI 诊断接口（按报修单 id 直接调用 AI 推理生成诊断记录）
+    path('aidiagnosis/by_order', ai_diagnosis_by_order),
+
     # 紧急程度接口
     path('emergencydegree/list', emergency_degree_list),
     path('emergencydegree/add', emergency_degree_add),

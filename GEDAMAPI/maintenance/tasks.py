@@ -1,6 +1,7 @@
 import logging
 
 from celery import shared_task
+from django.db import IntegrityError
 
 from aiGateway import (
     FaultDiagnosisInput,
@@ -64,23 +65,34 @@ def get_ai_diagnosis_opinion(order_id):
         fault_category = diagnosis_result.fault_category
         solution = diagnosis_result.solution
 
-        diagnosis, created = RepairAIDiagnosis.objects.update_or_create(
-            application_order=order,
-            defaults={
-                "company": order.company,
-                "machine_name": machine_name,
-                "machine_model": machine_model,
-                "fault_reason": fault_reason,
-                "fault_category": fault_category,
-                "solution": solution,
-                # 重新诊断时新结果直接覆盖旧结果，同时清空旧反馈与知识沉淀状态
-                "final_fault_reason": None,
-                "final_fault_category": None,
-                "final_solution": None,
-                "is_adopted": False,
-                "knowledge_status": "raw",
-            }
-        )
+        # 同一报修单始终只保留一条最新诊断记录（OneToOne + update_or_create）
+        # 并发场景（如连续点击 AI 诊断按钮）下 create 冲突时退化为更新
+        diagnosis_defaults = {
+            "company": order.company,
+            "machine_name": machine_name,
+            "machine_model": machine_model,
+            "fault_reason": fault_reason,
+            "fault_category": fault_category,
+            "solution": solution,
+            # 重新诊断时新结果直接覆盖旧结果，同时清空旧反馈与知识沉淀状态
+            "final_fault_reason": None,
+            "final_fault_category": None,
+            "final_solution": None,
+            "is_adopted": False,
+            "knowledge_status": "raw",
+        }
+        try:
+            diagnosis, created = RepairAIDiagnosis.objects.update_or_create(
+                application_order=order,
+                defaults=diagnosis_defaults,
+            )
+        except IntegrityError:
+            # 并发创建冲突：记录已被其他请求创建，改为更新该记录
+            diagnosis = RepairAIDiagnosis.objects.get(application_order=order)
+            for k, v in diagnosis_defaults.items():
+                setattr(diagnosis, k, v)
+            diagnosis.save()
+            created = False
         action = "创建" if created else "更新"
         logger.info(
             f"AI诊断任务完成：报修单 {order.code} -> {action}诊断记录 {diagnosis.id}"
