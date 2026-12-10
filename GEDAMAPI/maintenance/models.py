@@ -351,6 +351,9 @@ class RepairTask(BaseColumnsModel):
     excutor = models.ForeignKey("customAuth.User", verbose_name="执行人", null=True, blank=True, on_delete=models.SET_NULL)
     fault_reason = models.CharField("故障原因", max_length=500, null=True, blank=True)
     solution = models.TextField("解决方案", null=True, blank=True)
+    # 实际故障原因与解决方案：维修工执行工单时填写
+    actual_fault_reason = models.CharField("实际故障原因", max_length=500, null=True, blank=True)
+    actual_solution = models.TextField("实际解决方案", null=True, blank=True)
     cost = models.FloatField("费用", default=0)
     description = models.CharField("描述", max_length=200, null=True, blank=True)
 
@@ -403,7 +406,8 @@ class RepairAcceptanceOrder(BaseColumnsModel):
     repair_result = models.ForeignKey("baseinfo.ValueDictItem", verbose_name="维修结果", null=True, blank=True, on_delete=models.SET_NULL, related_name="repair_task_result")
     acceptance_time = models.DateTimeField("验收时间", null=True, blank=True)
     acceptance_person = models.ForeignKey("customAuth.User", verbose_name="验收人", null=True, blank=True, on_delete=models.SET_NULL)
-    actual_fault_reason = models.ForeignKey("FaultReason", verbose_name="故障原因", null=True, blank=True, on_delete=models.SET_NULL)
+    actual_fault_reason = models.CharField("实际故障原因", max_length=500, null=True, blank=True)
+    actual_solution = models.TextField("实际解决方案", null=True, blank=True)
     actual_cost = models.FloatField("实际费用", default=0)
     description = models.CharField("描述", max_length=200, null=True, blank=True)
 

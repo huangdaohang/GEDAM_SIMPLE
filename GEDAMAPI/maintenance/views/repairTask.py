@@ -1,3 +1,5 @@
+import logging
+
 from django.db.models import Q
 from django.db import transaction
 from django.views.decorators.csrf import csrf_exempt
@@ -13,6 +15,8 @@ from organization.models import Company, Department, Workteam, User2Workteam
 from customAuth.models import User
 from baseinfo.models import ValueDict, ValueDictItem
 from myutils.response import AjaxMsg
+
+logger = logging.getLogger(__name__)
 from myutils.tool import check_user_is_admin
 
 
@@ -157,8 +161,10 @@ def repair_task_list(request):
             "end_time": datetime.strftime(item.end_time, "%Y-%m-%d %H:%M:%S") if item.end_time else None,
             "excutor_id": item.excutor.id if item.excutor else None,
             "excutor_name": item.excutor.nickname if item.excutor else None,
-            "fault_reason_id": item.fault_reason.id if item.fault_reason else None,
-            "fault_reason_name": item.fault_reason.name if item.fault_reason else None,
+            "fault_reason": item.fault_reason,
+            "solution": item.solution,
+            "actual_fault_reason": item.actual_fault_reason,
+            "actual_solution": item.actual_solution,
             "cost": item.cost,
             "description": item.description,
             "created_at": datetime.strftime(item.created_at, "%Y-%m-%d %H:%M:%S"),
@@ -301,9 +307,12 @@ def repair_task_start(request):
         return AjaxMsg(code=400, msg="工单不存在")
 
     # 权限验证：只能开始excutor是自己的工单或工单的班组是自己班组但没有指定具体执行人的班组
-    if task.excutor and task.excutor != request.user:
+    # 管理员可以开始任意工单（与 execute/end 接口一致）
+    if check_user_is_admin(request.user):
+        pass
+    elif task.excutor and task.excutor != request.user:
         return AjaxMsg(code=406, msg="该工单已指定其他执行人")
-    if not task.excutor and task.workteam:
+    elif not task.excutor and task.workteam:
         # 检查用户是否在该班组中
         user_in_workteam = User2Workteam.objects.filter(
             user=request.user,
@@ -446,33 +455,24 @@ def repair_task_execute(request):
         return AjaxMsg(code=406, msg="您没有权限修改此工单")
 
     # 获取更新参数
-    fault_reason_id = request.json.get("fault_reason_id")
     cost = request.json.get("cost")
     description = request.json.get("description")
+    actual_fault_reason = request.json.get("actual_fault_reason")
+    actual_solution = request.json.get("actual_solution")
     images = request.json.get("images", [])  # 图片路径数组
     spare_parts = request.json.get("materials", [])  # 物料数组，格式：[{"id":出库单明细ID, "spare_part_id": 物料ID, "use_quantity": 数量, "description": "描述"}]
 
-    # 验证故障原因
-    if fault_reason_id:
-        try:
-            fault_reason = FaultReason.objects.get(
-                id=fault_reason_id,
-                company=request.user.company,
-                is_delete=False,
-                enabled=True
-            )
-        except FaultReason.DoesNotExist:
-            return AjaxMsg(code=406, msg="故障原因不存在")
-
     # 使用事务确保数据一致性
     with transaction.atomic():
-        # 更新工单基本信息
-        if fault_reason_id:
-            task.fault_reason = fault_reason
+        # 更新工单基本信息（实际故障原因/解决方案由维修工执行时填写）
         if cost is not None:
             task.cost = cost
         if description is not None:
             task.description = description
+        if actual_fault_reason is not None:
+            task.actual_fault_reason = actual_fault_reason
+        if actual_solution is not None:
+            task.actual_solution = actual_solution
         task.save()
 
         # 处理图片：先删除旧图片，再添加新图片
@@ -748,13 +748,15 @@ def repair_task_accept(request):
 
     # 获取其他参数
     repair_result_id = request.json.get("repair_result_id")
-    actual_fault_reason_id = request.json.get("actual_fault_reason_id")
+    actual_fault_reason = request.json.get("actual_fault_reason")
+    actual_solution = request.json.get("actual_solution")
     acceptance_person_id = request.json.get("acceptance_person_id") or request.user.id
     actual_cost = request.json.get("actual_cost", 0)
     description = request.json.get("description")
     images = request.json.get("images", [])  # 验收图片路径数组
 
     # 验证维修结果
+    repair_result = None
     if repair_result_id:
         try:
             repair_result = ValueDictItem.objects.get(
@@ -762,18 +764,6 @@ def repair_task_accept(request):
             )
         except ValueDictItem.DoesNotExist:
             return AjaxMsg(code=406, msg="维修结果不存在")
-
-    # 验证实际故障原因
-    actual_fault_reason = None
-    if actual_fault_reason_id:
-        try:
-            actual_fault_reason = FaultReason.objects.get(
-                id=actual_fault_reason_id,
-                company=request.user.company,
-                is_delete=False
-            )
-        except FaultReason.DoesNotExist:
-            return AjaxMsg(code=406, msg="实际故障原因不存在")
 
     # 查询维修日志类型字典
     try:
@@ -875,6 +865,7 @@ def repair_task_accept(request):
             acceptance_time=datetime.now(),
             acceptance_person_id=acceptance_person_id,
             actual_fault_reason=actual_fault_reason,
+            actual_solution=actual_solution,
             actual_cost=actual_cost,
             description=description
         )
@@ -903,6 +894,16 @@ def repair_task_accept(request):
                 task.application_order.status = "done"
                 task.application_order.actual_done_time = task.end_time
                 task.application_order.save()
+
+                # 验收通过：将该报修单对应的 AI 诊断记录知识状态改为"已验证"
+                updated = RepairAIDiagnosis.objects.filter(
+                    application_order=task.application_order
+                ).update(knowledge_status="verified")
+                if updated:
+                    logger.info(
+                        f"工单验收通过：报修单 {task.application_order.code} "
+                        f"的 AI 诊断记录知识状态已更新为已验证"
+                    )
             else:
                 task.application_order.status = "accept_not_pass"
                 task.application_order.save()
@@ -1119,8 +1120,10 @@ def repair_task_detail_info(request):
             "end_time": datetime.strftime(task.end_time, "%Y-%m-%d %H:%M:%S") if task.end_time else None,
             "excutor_id": task.excutor.id if task.excutor else None,
             "excutor_name": task.excutor.nickname if task.excutor else None,
-            "fault_reason_id": task.fault_reason.id if task.fault_reason else None,
-            "fault_reason_name": task.fault_reason.name if task.fault_reason else None,
+            "fault_reason": task.fault_reason,
+            "solution": task.solution,
+            "actual_fault_reason": task.actual_fault_reason,
+            "actual_solution": task.actual_solution,
             "cost": task.cost,
             "description": task.description,
             "created_at": datetime.strftime(task.created_at, "%Y-%m-%d %H:%M:%S") if task.created_at else None,
@@ -1275,8 +1278,8 @@ def repair_task_detail_info(request):
             "utilization_organ":utilization_organ,
             "managers": manager_dict.get(asset.id, []),
             "utilization_people": utilization_user_dict.get(asset.id, []),
-            "address_id": asset.address.id if asset.address else None,
-            "address_name": asset.address.name if asset.address else None,
+            # "address_id": asset.address.id if asset.address else None,  # warehouse 模块已移除
+            # "address_name": asset.address.name if asset.address else None,  # warehouse 模块已移除
             "detail_address": asset.detail_address,
         }
         asset_list.append(asset_i)
@@ -1320,8 +1323,8 @@ def repair_task_detail_info(request):
             "acceptance_time": datetime.strftime(acceptance_order.acceptance_time, "%Y-%m-%d %H:%M:%S") if acceptance_order.acceptance_time else None,
             "acceptance_person_id": acceptance_order.acceptance_person.id if acceptance_order.acceptance_person else None,
             "acceptance_person_name": acceptance_order.acceptance_person.nickname if acceptance_order.acceptance_person else None,
-            "actual_fault_reason_id": acceptance_order.actual_fault_reason.id if acceptance_order.actual_fault_reason else None,
-            "actual_fault_reason_name": acceptance_order.actual_fault_reason.name if acceptance_order.actual_fault_reason else None,
+            "actual_fault_reason": acceptance_order.actual_fault_reason,
+            "actual_solution": acceptance_order.actual_solution,
             "actual_cost": acceptance_order.actual_cost,
             "description": acceptance_order.description
         }
@@ -1380,8 +1383,8 @@ def repair_task_get_acceptance_order(request):
         "acceptance_time": datetime.strftime(acceptance_order.acceptance_time, "%Y-%m-%d %H:%M:%S") if acceptance_order.acceptance_time else None,
         "acceptance_person_id": acceptance_order.acceptance_person.id if acceptance_order.acceptance_person else None,
         "acceptance_person_name": acceptance_order.acceptance_person.nickname if acceptance_order.acceptance_person else None,
-        "actual_fault_reason_id": acceptance_order.actual_fault_reason.id if acceptance_order.actual_fault_reason else None,
-        "actual_fault_reason_name": acceptance_order.actual_fault_reason.name if acceptance_order.actual_fault_reason else None,
+        "actual_fault_reason": acceptance_order.actual_fault_reason,
+        "actual_solution": acceptance_order.actual_solution,
         "actual_cost": acceptance_order.actual_cost,
         "description": acceptance_order.description,
         "images": [{"name": img.name, "url": img.url} for img in acceptance_images]

@@ -65,6 +65,7 @@ import SidebarMenu from '../components/SidebarMenu.vue'
 import EquipmentAssets from './EquipmentAssets.vue'
 import FaultApplication from './FaultApplication.vue'
 import RepairConfig from './repairConfig/RepairConfig.vue'
+import RepairOrder from './RepairOrder.vue'
 
 const router = useRouter()
 const user = getUser()
@@ -77,6 +78,7 @@ const pageRegistry = {
   equipmentAssets: EquipmentAssets,
   faultApplication: FaultApplication,
   repairConfig: RepairConfig,
+  repairOrder: RepairOrder,
 }
 
 const activeMenuId = computed(() => (selectedMenu.value ? String(selectedMenu.value.id) : ''))

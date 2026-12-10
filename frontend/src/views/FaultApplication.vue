@@ -98,20 +98,25 @@
       <el-table-column prop="created_at" label="创建时间" width="165" />
       <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
-          <el-button
-            v-if="canDispatch && row.status === 'no_distribution'"
-            link
-            type="warning"
-            @click="handleDispatch(row)"
-          >
-            派单
-          </el-button>
-          <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-          <el-popconfirm title="确定删除该故障申请吗？" width="190" @confirm="handleDelete(row)">
-            <template #reference>
-              <el-button link type="danger">删除</el-button>
-            </template>
-          </el-popconfirm>
+          <!-- 未派单：可派单、可编辑、可删除 -->
+          <template v-if="row.status === 'no_distribution'">
+            <el-button
+              v-if="canDispatch"
+              link
+              type="warning"
+              @click="handleDispatch(row)"
+            >
+              派单
+            </el-button>
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-popconfirm title="确定删除该故障申请吗？" width="190" @confirm="handleDelete(row)">
+              <template #reference>
+                <el-button link type="danger">删除</el-button>
+              </template>
+            </el-popconfirm>
+          </template>
+          <!-- 已派单：只读展示 -->
+          <el-tag v-else size="small" type="info">已派单</el-tag>
         </template>
       </el-table-column>
     </el-table>
