@@ -904,6 +904,14 @@ def repair_task_accept(request):
                         f"工单验收通过：报修单 {task.application_order.code} "
                         f"的 AI 诊断记录知识状态已更新为已验证"
                     )
+                    # 新验证的诊断数据 → 异步同步向量到 Chroma
+                    try:
+                        from maintenance.tasks import sync_chroma_embeddings
+                        transaction.on_commit(
+                            lambda: sync_chroma_embeddings.delay()
+                        )
+                    except Exception as e:
+                        logger.error(f"触发 Chroma 同步任务失败：{e}")
             else:
                 task.application_order.status = "accept_not_pass"
                 task.application_order.save()

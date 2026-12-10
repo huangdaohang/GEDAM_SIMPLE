@@ -220,6 +220,30 @@
       width="680px"
       destroy-on-close
     >
+      <!-- 向量检索记录区（无检索记录时不显示） -->
+      <div v-if="retrievalRecord" class="ai-section">
+        <div class="ai-section-title">
+          向量检索记录
+          <el-tag size="small" :type="retrievalRecord.source_type === 'fault_reason' ? 'success' : 'primary'" class="ai-adopt-tag">
+            {{ retrievalRecord.source_type === 'fault_reason' ? '已有故障原因' : '已验证诊断' }}
+          </el-tag>
+        </div>
+        <div class="ai-item">
+          <span class="ai-label">相似度：</span>{{ (retrievalRecord.similarity * 100).toFixed(1) }}%
+        </div>
+        <div class="ai-item">
+          <span class="ai-label">故障归类：</span>{{ retrievalRecord.fault_category || '—' }}
+          <el-tag v-if="adoptedRetrieval" size="small" type="success" class="ai-adopt-tag">已采用</el-tag>
+        </div>
+        <div class="ai-item"><span class="ai-label">故障原因：</span>{{ retrievalRecord.fault_reason }}</div>
+        <div class="ai-item"><span class="ai-label">解决方案：</span>{{ retrievalRecord.solution || '—' }}</div>
+        <div class="ai-actions">
+          <el-button size="small" type="primary" :loading="adoptingRetrieval" @click="adoptRetrieval">
+            采用检索记录
+          </el-button>
+        </div>
+      </div>
+
       <!-- AI 诊断信息区（无诊断内容时不显示，直接进入手动创建） -->
       <div v-if="currentDispatchRow?.ai_fault_reason" class="ai-section">
         <div class="ai-section-title">AI 诊断信息</div>
@@ -257,7 +281,10 @@
         </div>
       </div>
 
-      <el-divider v-if="currentDispatchRow?.ai_fault_reason" content-position="left">
+      <el-divider
+        v-if="currentDispatchRow?.ai_fault_reason || retrievalRecord"
+        content-position="left"
+      >
         创建维修工单
       </el-divider>
 
@@ -419,6 +446,10 @@ async function loadList() {
     })
     list.value = res.data.list || []
     total.value = res.data.total || 0
+    // 权限缺失时（如挂载时接口失败）随列表刷新自愈重载
+    if (permCodes.value.size === 0) {
+      loadPermissions()
+    }
   } catch {
     // 错误提示已由拦截器统一处理
   } finally {
@@ -472,7 +503,8 @@ async function loadReasonOptions(faultCategoryId) {
 }
 
 // 加载当前用户权限（真实调用后端 rbac 菜单权限接口）
-async function loadPermissions() {
+// 失败自动重试：避免页面加载瞬间后端重启导致派单按钮永久丢失
+async function loadPermissions(retries = 2) {
   try {
     const res = await request.post('/rbac/menu/list', {})
     const codes = new Set()
@@ -483,7 +515,9 @@ async function loadPermissions() {
     }
     permCodes.value = codes
   } catch {
-    // 权限获取失败时按钮默认不显示
+    if (retries > 0) {
+      setTimeout(() => loadPermissions(retries - 1), 2000)
+    }
   }
 }
 
@@ -512,6 +546,43 @@ const adoptMode = ref('none')
 const editingAI = ref(false)
 const aiEdit = reactive({ fault_category: '', fault_reason: '', solution: '' })
 
+// 向量检索命中记录（列表返回的最高相似度一条）
+const retrievalRecord = computed(() => currentDispatchRow.value?.retr_records?.[0] || null)
+const adoptedRetrieval = ref(false)
+const adoptingRetrieval = ref(false)
+
+// 采用检索命中记录：
+// - 已有故障原因：将原因 id 更新到故障申请，并把原因名称和解决方案填充到工单表单
+// - 已验证诊断：只将诊断中的原因和解决方案填充到工单表单
+async function adoptRetrieval() {
+  const row = currentDispatchRow.value
+  const rec = retrievalRecord.value
+  if (!row || !rec) return
+
+  if (rec.source_type === 'fault_reason') {
+    adoptingRetrieval.value = true
+    try {
+      await request.post('/maintenance/repairapplicationorder/edit', {
+        id: row.id,
+        name: row.name,
+        code: row.code,
+        fault_reason_id: rec.source_id,
+      })
+      ElMessage.success('已将故障原因更新到故障申请')
+    } catch {
+      // 错误提示已由拦截器统一处理
+      return
+    } finally {
+      adoptingRetrieval.value = false
+    }
+  }
+
+  dispatchForm.fault_reason = rec.fault_reason || ''
+  dispatchForm.solution = rec.solution || ''
+  adoptedRetrieval.value = true
+  ElMessage.success('检索记录内容已填充到工单表单')
+}
+
 // 故障申请有清晰原因时：用该故障原因数据的名称和解决方案字段填充工单表单
 function fillFormFromOrderReason() {
   const row = currentDispatchRow.value
@@ -523,6 +594,7 @@ function handleDispatch(row) {
   currentDispatchRow.value = row
   adoptMode.value = 'none'
   editingAI.value = false
+  adoptedRetrieval.value = false
   Object.assign(dispatchForm, {
     workteam_id: null,
     excutor_id: null,

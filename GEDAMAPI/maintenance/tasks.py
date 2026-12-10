@@ -2,8 +2,14 @@ import logging
 
 from celery import shared_task
 
-from aiGateway import FaultDiagnosisInput, diagnose_fault
+from aiGateway import (
+    FaultDiagnosisInput,
+    OpenAIClient,
+    diagnose_fault,
+    get_config,
+)
 from maintenance.models import (
+    FaultReason,
     RepairApplicationOrder,
     RepairApplicationOrderDetail,
     RepairAIDiagnosis,
@@ -15,9 +21,9 @@ logger = logging.getLogger(__name__)
 @shared_task
 def get_ai_diagnosis_opinion(order_id):
     """
-    获取 AI 诊断意见任务（异步）：
-    报修单提交后，调用 AI 推理能力生成故障原因与解决方案，
-    写入 AI 诊断记录（RepairAIDiagnosis），为后期 RAG 项目做数据沉淀。
+    AI 诊断意见生成任务（异步）：
+    只处理明确需要调用 AI 大模型推理的诊断逻辑——
+    由信号层完成已有故障原因/已验证诊断的检索，检索未命中才会触发本任务。
     """
     try:
         order = RepairApplicationOrder.objects.filter(
@@ -28,14 +34,10 @@ def get_ai_diagnosis_opinion(order_id):
             logger.warning(f"AI诊断任务：报修单 {order_id} 不存在或已删除，跳过")
             return None
 
-        # 任务仅在报修单首次创建保存（提交）时由信号触发，此处直接执行
-
-        # 报修单已选择故障类别或故障原因，故障清晰可知，无需 AI 诊断
+        # 安全网：报修单已选择故障类别或故障原因，故障清晰可知，无需 AI 诊断
         if order.fault_category or order.fault_reason:
             logger.info(
-                f"AI诊断任务：报修单 {order.code} 已选择故障类别/故障原因"
-                f"（{order.fault_category.name if order.fault_category else '无'}"
-                f"/{order.fault_reason.name if order.fault_reason else '无'}），无需 AI 诊断，跳过"
+                f"AI诊断任务：报修单 {order.code} 已选择故障类别/故障原因，无需 AI 诊断，跳过"
             )
             return None
 
@@ -58,6 +60,9 @@ def get_ai_diagnosis_opinion(order_id):
             machine_name=machine_name,
             machine_model=machine_model,
         ))
+        fault_reason = diagnosis_result.fault_reason
+        fault_category = diagnosis_result.fault_category
+        solution = diagnosis_result.solution
 
         diagnosis, created = RepairAIDiagnosis.objects.update_or_create(
             application_order=order,
@@ -65,9 +70,9 @@ def get_ai_diagnosis_opinion(order_id):
                 "company": order.company,
                 "machine_name": machine_name,
                 "machine_model": machine_model,
-                "fault_reason": diagnosis_result.fault_reason,
-                "fault_category": diagnosis_result.fault_category,
-                "solution": diagnosis_result.solution,
+                "fault_reason": fault_reason,
+                "fault_category": fault_category,
+                "solution": solution,
                 # 重新诊断时新结果直接覆盖旧结果，同时清空旧反馈与知识沉淀状态
                 "final_fault_reason": None,
                 "final_fault_category": None,
@@ -85,3 +90,59 @@ def get_ai_diagnosis_opinion(order_id):
     except Exception as e:
         logger.error(f"AI诊断任务失败（报修单 {order_id}）：{e}")
         raise
+
+
+@shared_task
+def sync_chroma_embeddings():
+    """
+    Chroma 向量同步任务（异步）：
+    将故障原因数据和已被验证但未晋升的 AI 诊断数据转换为向量写入 Chroma：
+    - fault_reason collection：全部未删除的故障原因（按 id upsert，幂等）
+    - verified_diagnosis collection：knowledge_status=verified 的诊断记录（按 id upsert，幂等）
+    """
+    from aiGateway.chroma_store import (
+        get_fault_reason_collection,
+        get_verified_diagnosis_collection,
+    )
+
+    ai_client = OpenAIClient(get_config())
+
+    # 1. 故障原因数据
+    fault_col = get_fault_reason_collection()
+    reason_count = 0
+    for r in FaultReason.objects.filter(is_delete=False):
+        text = " ".join(filter(None, [r.name, r.content, r.solution]))
+        if not text:
+            continue
+        fault_col.upsert(
+            ids=[str(r.id)],
+            embeddings=[ai_client.embed(text)],
+            documents=[text],
+            metadatas=[{
+                "name": r.name or "",
+                "code": r.code or "",
+                "fault_category_id": str(r.fault_category_id) if r.fault_category_id else "",
+            }],
+        )
+        reason_count += 1
+
+    # 2. 已验证未晋升的诊断数据
+    diag_col = get_verified_diagnosis_collection()
+    diag_count = 0
+    for d in RepairAIDiagnosis.objects.filter(knowledge_status="verified"):
+        text = " ".join(filter(None, [d.fault_reason, d.fault_category, d.solution]))
+        if not text:
+            continue
+        diag_col.upsert(
+            ids=[str(d.id)],
+            embeddings=[ai_client.embed(text)],
+            documents=[text],
+            metadatas=[{
+                "machine_name": d.machine_name or "",
+                "machine_model": d.machine_model or "",
+            }],
+        )
+        diag_count += 1
+
+    logger.info(f"Chroma 同步完成：故障原因 {reason_count} 条，已验证诊断 {diag_count} 条")
+    return {"fault_reason": reason_count, "verified_diagnosis": diag_count}

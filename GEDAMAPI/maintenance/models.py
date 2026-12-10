@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 from GEDAMAPI.models import BaseModel, BaseColumnsModel
 
 
@@ -295,6 +296,39 @@ class RepairApplicationOrderDetail(BaseModel):
     company = models.ForeignKey("organization.Company", verbose_name="所属公司", null=True, blank=True, on_delete=models.SET_NULL)
     application_order = models.ForeignKey("RepairApplicationOrder", verbose_name="报修单", null=False, blank=False, on_delete=models.CASCADE)
     asset = models.ForeignKey("assetManage.Asset", verbose_name="资产", null=True, blank=True, on_delete=models.SET_NULL)
+
+
+class RepairRetrievalRecord(BaseModel):
+    """
+    故障申请向量检索命中记录
+    专门存放根据故障申请向量检索到的已有故障原因或已验证诊断知识，
+    不写入/覆盖诊断记录（RepairAIDiagnosis）
+    """
+    class Meta:
+        db_table = "repair_retrieval_record"
+        verbose_name = "检索命中记录"
+        verbose_name_plural = verbose_name
+
+    company = models.ForeignKey("organization.Company", verbose_name="所属公司", null=True, blank=True, on_delete=models.SET_NULL)
+    application_order = models.ForeignKey("RepairApplicationOrder", verbose_name="报修单", on_delete=models.CASCADE, related_name="retrieval_records")
+    query_text = models.CharField("检索文本", max_length=500, null=True, blank=True)
+    machine_name = models.CharField("设备名称", max_length=128, null=True, blank=True)
+    machine_model = models.CharField("设备型号", max_length=128, null=True, blank=True)
+    source_type = models.CharField(
+        "来源类型",
+        max_length=20,
+        choices=(("fault_reason", "故障原因"), ("verified_diagnosis", "已验证诊断")),
+        null=True, blank=True
+    )
+    source_id = models.CharField("来源记录ID", max_length=64, null=True, blank=True)
+    fault_reason = models.TextField("故障原因", null=True, blank=True)
+    fault_category = models.CharField("故障归类", max_length=128, null=True, blank=True)
+    solution = models.TextField("解决方案", null=True, blank=True)
+    similarity = models.FloatField("相似度", null=True, blank=True)
+    created_at = models.DateTimeField("创建时间", default=timezone.now)
+
+    def __str__(self):
+        return f"{self.application_order.name} 的检索命中记录"
 
 
 class RepairAIDiagnosis(BaseModel):

@@ -121,6 +121,13 @@ def fault_reason_add(request):
     try:
         args = default_args | request.json
         obj = FaultReason.objects.create(**args)
+        # 新增故障原因 → 异步同步向量到 Chroma
+        try:
+            from django.db import transaction
+            from maintenance.tasks import sync_chroma_embeddings
+            transaction.on_commit(lambda: sync_chroma_embeddings.delay())
+        except Exception:
+            pass
         return AjaxMsg(data={"id": obj.id})
     except Exception as e:
         return AjaxMsg(code=500, msg=f"添加失败：{e}")
@@ -175,6 +182,12 @@ def fault_reason_edit(request):
                 setattr(this_obj, key, value)
             this_obj.updated_by = request.user.id
             this_obj.save()
+        # 故障原因修改 → 异步同步向量到 Chroma
+        try:
+            from maintenance.tasks import sync_chroma_embeddings
+            transaction.on_commit(lambda: sync_chroma_embeddings.delay())
+        except Exception:
+            pass
         return AjaxMsg(data={"id": this_obj.id})
     except Exception as e:
         return AjaxMsg(code=500, msg=f"修改失败：{e}")

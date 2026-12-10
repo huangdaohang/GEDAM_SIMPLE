@@ -13,6 +13,7 @@ class AIGatewayConfig:
     base_url: str
     api_key: str
     model: str
+    embedding_model: str
     timeout: float
 
 
@@ -22,5 +23,6 @@ def get_config() -> AIGatewayConfig:
         base_url=settings.AI_GATEWAY_BASE_URL,
         api_key=settings.AI_GATEWAY_API_KEY,
         model=settings.AI_GATEWAY_MODEL,
+        embedding_model=settings.AI_GATEWAY_EMBEDDING_MODEL,
         timeout=settings.AI_GATEWAY_TIMEOUT,
     )

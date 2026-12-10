@@ -211,6 +211,14 @@ def repair_application_order_list(request):
         d.application_order_id: d for d in diagnosis_query
     }
 
+    # 向量检索命中记录（一对多，按相似度从高到低排序，只返回最高的一条）
+    retrieval_query = RepairRetrievalRecord.objects.filter(
+        application_order__id__in=data_ids,
+    ).order_by("-similarity").all()
+    retrieval_dict = {}
+    for rec in retrieval_query:
+        retrieval_dict.setdefault(rec.application_order_id, []).append(rec)
+
     for item in data_list:
         if item["application_organ_id"] is None:
             item["application_organ_name"] = None
@@ -239,6 +247,20 @@ def repair_application_order_list(request):
         item["ai_final_solution"] = diagnosis.final_solution if diagnosis else None
         item["ai_is_adopted"] = diagnosis.is_adopted if diagnosis else False
         item["ai_knowledge_status"] = diagnosis.knowledge_status if diagnosis else None
+
+        # 向量检索命中记录：按相似度从高到低，只返回最高的一条；无记录时为空列表
+        item["retr_records"] = [
+            {
+                "source_id": rec.source_id,
+                "source_type": rec.source_type,
+                "fault_reason": rec.fault_reason,
+                "fault_category": rec.fault_category,
+                "solution": rec.solution,
+                "similarity": rec.similarity,
+                "created_at": datetime.strftime(rec.created_at, "%Y-%m-%d %H:%M:%S") if rec.created_at else None,
+            }
+            for rec in retrieval_dict.get(item["id"], [])[:1]
+        ]
 
     return AjaxMsg(data={
         "list": data_list,

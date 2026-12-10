@@ -3,3 +3,5 @@ __pycache__/
 .env
 .vscode/
 migrations/
+# Chroma 向量库本地数据
+chroma_data/

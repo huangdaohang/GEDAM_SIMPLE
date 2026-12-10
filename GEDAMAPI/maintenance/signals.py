@@ -531,13 +531,18 @@ def delete_mymaintenancetask_record(sender, task_id, **kwargs):
 @receiver(post_save, sender=RepairApplicationOrder)
 def trigger_ai_repair_draft_task(sender, instance, created, **kwargs):
     """
-    监听报修单保存信号，以下两种情况触发 AI 诊断：
+    监听报修单保存信号，以下两种情况进入诊断流程：
     1. 新的报修单首次创建（提交）时
     2. 已存在且尚未派单（no_distribution）的报修单被修改保存时（新诊断结果直接覆盖旧结果）
+
+    诊断流程（未选择故障原因时）：
+    - 先检索已有故障原因数据（Chroma fault_reason 集合）
+    - 再检索已验证的 AI 诊断知识（Chroma verified_diagnosis 集合 + 型号粗筛）
+    - 检索未命中时，才触发 get_ai_diagnosis_opinion 任务调用 AI 大模型推理
+
     例外：
-    - 报修单故障原因外键已有值（故障清晰可知）：不触发 AI 诊断，并删除已有的 AI 诊断记录
-    - 已派单的报修单修改不再触发 AI 诊断
-    事务提交后异步执行
+    - 报修单故障原因外键已有值（故障清晰可知）：不诊断，并删除已有的 AI 诊断记录
+    - 已派单的报修单修改不再进入诊断流程
     """
     if not created and instance.status != "no_distribution":
         # 已派单的报修单修改不再触发 AI 诊断
@@ -556,12 +561,97 @@ def trigger_ai_repair_draft_task(sender, instance, created, **kwargs):
             logger.info(f"报修单 {instance.code} 已选择故障原因，无需 AI 诊断")
         return
 
+    def _do_retrieval():
+        """
+        事务提交后执行检索：
+        此时报修单及其设备明细均已落库（新建报修单时明细在报修单之后创建），
+        保证设备名称/型号参与检索（型号粗筛依赖明细数据）
+        """
+        try:
+            from maintenance.tasks import get_ai_diagnosis_opinion
+            from myutils.vector_retrieval import (
+                get_fault_reason_by_retrieval,
+                retrieve_verified_diagnosis_for_order,
+            )
+
+            # 组装设备名称与型号（多设备拼接去重）
+            details = RepairApplicationOrderDetail.objects.filter(
+                application_order=instance
+            ).select_related("asset")
+            names = list(dict.fromkeys(
+                d.asset.name for d in details if d.asset and d.asset.name
+            ))
+            models = list(dict.fromkeys(
+                d.asset.model for d in details if d.asset and d.asset.model
+            ))
+            machine_name = "、".join(names) if names else None
+            machine_model = "、".join(models) if models else None
+
+            query_text = instance.description or machine_name or ""
+            source_type = None
+            source_id = None
+            fault_reason_text = None
+            fault_category_text = None
+            solution_text = None
+            hit_score = 0.0
+
+            # 1. 先检索已有故障原因数据
+            fault_reason_obj, score = get_fault_reason_by_retrieval(query_text)
+            if fault_reason_obj is not None:
+                source_type = "fault_reason"
+                source_id = str(fault_reason_obj.id)
+                fault_reason_text = fault_reason_obj.content or fault_reason_obj.name
+                fault_category_text = (
+                    fault_reason_obj.fault_category.name
+                    if fault_reason_obj.fault_category else None
+                )
+                solution_text = fault_reason_obj.solution
+                hit_score = score
+                logger.info(
+                    f"报修单 {instance.code} 命中已有故障原因"
+                    f"（{fault_reason_obj.code}，相似度 {score:.3f}），无需调用大模型"
+                )
+            else:
+                # 2. 再检索已验证的 AI 诊断知识
+                retrieved, diag_score = retrieve_verified_diagnosis_for_order(
+                    instance, machine_name, machine_model
+                )
+                if retrieved is not None:
+                    source_type = "verified_diagnosis"
+                    source_id = str(retrieved.id)
+                    fault_reason_text = retrieved.fault_reason
+                    fault_category_text = retrieved.fault_category
+                    solution_text = retrieved.solution
+                    hit_score = diag_score
+                    logger.info(
+                        f"报修单 {instance.code} 命中已验证历史诊断（来源 {retrieved.id}），无需调用大模型"
+                    )
+
+            # 检索命中：写入检索命中记录（不创建/覆盖诊断记录）
+            if fault_reason_text is not None:
+                RepairRetrievalRecord.objects.create(
+                    company=instance.company,
+                    application_order=instance,
+                    query_text=query_text[:500] if query_text else None,
+                    machine_name=machine_name,
+                    machine_model=machine_model,
+                    source_type=source_type,
+                    source_id=source_id,
+                    fault_reason=fault_reason_text,
+                    fault_category=fault_category_text,
+                    solution=solution_text,
+                    similarity=hit_score,
+                )
+                return
+
+            # 检索未命中：触发 AI 大模型推理任务
+            get_ai_diagnosis_opinion.delay(str(instance.id))
+            logger.info(f"已触发AI诊断任务：报修单 {instance.code}（{'新建' if created else '修改'}）")
+        except Exception as e:
+            # 检索异常（broker 不可用、向量化失败等）不影响报修单保存流程
+            logger.error(f"触发AI诊断任务失败（报修单 {instance.code}）：{e}")
+
     try:
-        from maintenance.tasks import get_ai_diagnosis_opinion
-        transaction.on_commit(
-            lambda: get_ai_diagnosis_opinion.delay(str(instance.id))
-        )
-        logger.info(f"已触发AI诊断任务：报修单 {instance.code}（{'新建' if created else '修改'}）")
+        transaction.on_commit(_do_retrieval)
     except Exception as e:
-        # broker 不可用等异常不影响报修单保存流程
-        logger.error(f"触发AI诊断任务失败（报修单 {instance.code}）：{e}")
+        logger.error(f"注册检索回调失败（报修单 {instance.code}）：{e}")

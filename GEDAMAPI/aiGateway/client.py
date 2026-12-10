@@ -26,6 +26,20 @@ class OpenAIClient:
     def model(self) -> str:
         return self._config.model
 
+    def embed(self, text: str) -> list[float]:
+        """将文本转换为向量（用于 RAG 检索）"""
+        try:
+            resp = self._client.embeddings.create(
+                model=self._config.embedding_model,
+                input=text,
+            )
+            return list(resp.data[0].embedding)
+        except Exception as e:
+            raise AIGatewayError(
+                f"文本向量化失败：{e}"
+                f"（base_url={self._config.base_url}, embedding_model={self._config.embedding_model}）"
+            ) from e
+
     def chat(self, request: ChatRequest) -> ChatResponse:
         """执行一次对话补全，返回结构化响应"""
         kwargs = {
