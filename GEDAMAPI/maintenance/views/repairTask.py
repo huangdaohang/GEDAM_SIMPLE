@@ -897,6 +897,7 @@ def repair_task_accept(request):
 
                 # 验收通过：将该报修单对应的 AI 诊断记录知识状态改为"已验证"
                 updated = RepairAIDiagnosis.objects.filter(
+                    is_adopted=True,
                     application_order=task.application_order
                 ).update(knowledge_status="verified")
                 if updated:

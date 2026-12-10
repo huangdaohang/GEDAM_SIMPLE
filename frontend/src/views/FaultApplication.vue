@@ -286,10 +286,18 @@
           <el-button size="small" type="warning" @click="adoptModified">
             {{ editingAI ? '确认采用修改内容' : '修改后采用' }}
           </el-button>
-          <el-button size="small" @click="adoptNone">不采用</el-button>
         </div>
       </div>
 
+      <!-- 两个卡片之外：手动创建维修工单 -->
+      <div v-if="!showTaskForm" class="ai-actions ai-manual-bar">
+        <el-button type="primary" size="small" @click="showTaskForm = true">
+          手动创建维修工单
+        </el-button>
+      </div>
+
+      <!-- 创建维修工单表单（默认隐藏，采用或手动创建后显示） -->
+      <template v-if="showTaskForm">
       <el-divider
         v-if="currentDispatchRow?.ai_fault_reason || retrievalRecord"
         content-position="left"
@@ -356,9 +364,10 @@
           />
         </el-form-item>
       </el-form>
+      </template>
       <template #footer>
         <el-button @click="dispatchDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="dispatching" @click="submitDispatch">派单</el-button>
+        <el-button v-if="showTaskForm" type="primary" :loading="dispatching" @click="submitDispatch">派单</el-button>
       </template>
     </el-dialog>
   </div>
@@ -560,6 +569,9 @@ const retrievalRecord = computed(() => currentDispatchRow.value?.retr_records?.[
 const adoptedRetrieval = ref(false)
 const adoptingRetrieval = ref(false)
 
+// 维修工单表单显隐（默认隐藏，采用记录或手动创建后显示）
+const showTaskForm = ref(false)
+
 // 直接使用 AI 诊断：调用后端接口生成诊断，并用新结果更新当前行数据（AI 诊断结果卡片随之刷新）
 const requestingAi = ref(false)
 
@@ -611,6 +623,7 @@ async function adoptRetrieval() {
   dispatchForm.fault_reason = rec.fault_reason || ''
   dispatchForm.solution = rec.solution || ''
   adoptedRetrieval.value = true
+  showTaskForm.value = true
   ElMessage.success('检索记录内容已填充到工单表单')
 }
 
@@ -626,6 +639,7 @@ function handleDispatch(row) {
   adoptMode.value = 'none'
   editingAI.value = false
   adoptedRetrieval.value = false
+  showTaskForm.value = false
   Object.assign(dispatchForm, {
     workteam_id: null,
     excutor_id: null,
@@ -670,7 +684,7 @@ function formatAiContent(content) {
   return `故障归类：${content.fault_category || '无'}\n故障原因：${content.fault_reason}\n解决方案：${content.solution || '无'}`
 }
 
-// 1、直接采用：AI 诊断内容（最终采用原因/方案）填充到工单表单
+// 1、直接采用：AI 诊断内容（最终采用原因/方案）填充到工单表单并显示表单
 function adoptDirect() {
   adoptMode.value = 'direct'
   editingAI.value = false
@@ -678,6 +692,7 @@ function adoptDirect() {
   dispatchForm.fault_reason = content.fault_reason
   dispatchForm.solution = content.solution
   dispatchForm.description = formatAiContent(content)
+  showTaskForm.value = true
 }
 
 // 2、修改后采用：先编辑 AI 内容，确认后将修改内容填充到工单表单
@@ -696,14 +711,7 @@ function adoptModified() {
   dispatchForm.fault_reason = content.fault_reason
   dispatchForm.solution = content.solution
   dispatchForm.description = formatAiContent(content)
-}
-
-// 3、不采用：清空 AI 填充内容；若故障申请有清晰原因则回填该原因数据
-function adoptNone() {
-  adoptMode.value = 'none'
-  editingAI.value = false
-  dispatchForm.description = ''
-  fillFormFromOrderReason()
+  showTaskForm.value = true
 }
 
 // 派单提交：调用后端 dispatch 接口创建维修工单
@@ -725,13 +733,19 @@ async function submitDispatch() {
       solution: dispatchForm.solution,
       description: dispatchForm.description,
     }
-    // AI 诊断采用反馈（仅当该报修单有 AI 诊断且用户选择了采用）
-    if (row.ai_fault_reason && adoptMode.value !== 'none') {
-      const content = aiDisplay()
-      payload.ai_adopted = true
-      payload.ai_final_fault_reason = content.fault_reason
-      payload.ai_final_fault_category = content.fault_category
-      payload.ai_final_solution = content.solution
+    // AI 诊断采用反馈（仅当该报修单有 AI 诊断时处理）：
+    // 采用了诊断 → 传最终采用内容并标记已采纳
+    // 手动创建维修工单（未采用）→ 显式传 ai_adopted=false 标记未采纳
+    if (row.ai_fault_reason) {
+      if (adoptMode.value !== 'none') {
+        const content = aiDisplay()
+        payload.ai_adopted = true
+        payload.ai_final_fault_reason = content.fault_reason
+        payload.ai_final_fault_category = content.fault_category
+        payload.ai_final_solution = content.solution
+      } else {
+        payload.ai_adopted = false
+      }
     }
     await request.post('/maintenance/repairapplicationorder/dispatch', payload)
     ElMessage.success('派单成功')
@@ -901,6 +915,10 @@ onMounted(() => {
 }
 .ai-direct-bar {
   margin: 0 0 10px;
+}
+.ai-manual-bar {
+  justify-content: center;
+  margin: 12px 0;
 }
 .ai-adopt-tag {
   margin-left: 8px;

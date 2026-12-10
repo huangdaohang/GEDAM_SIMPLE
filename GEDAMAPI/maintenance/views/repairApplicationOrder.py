@@ -308,7 +308,11 @@ def repair_application_order_dispatch_task(request):
     )
     if orders.count() != len(application_order_ids):
         return AjaxMsg(code=406, msg="用户只能操作本公司的数据")
-    
+
+    # 仅未派单（no_distribution）的报修单可以派单
+    if orders.exclude(status="no_distribution").exists():
+        return AjaxMsg(code=406, msg="仅未派单的报修单可以派单")
+
     # orders = orders.filter(  # flow.ApprovalRecord 已移除
     #     approval__status="pass"
     # )
@@ -447,17 +451,23 @@ def repair_application_order_dispatch_task(request):
                 order.plan_done_time = plan_time
                 order.save()
 
-                # AI 诊断采用反馈：采用时记录最终采用内容并标记已采纳
+                # AI 诊断采用反馈（前端显式传 ai_adopted 时处理）：
+                # True  → 记录最终采用内容并标记已采纳
+                # False → 未采用（手动创建维修工单），标记未采纳
                 # （knowledge_status 不动，保持 raw，待后期工单验收通过后再变更为已验证）
-                if request.json.get("ai_adopted"):
+                ai_adopted = request.json.get("ai_adopted")
+                if ai_adopted is not None:
                     diagnosis = RepairAIDiagnosis.objects.filter(
                         application_order=order
                     ).first()
                     if diagnosis:
-                        diagnosis.final_fault_reason = request.json.get("ai_final_fault_reason")
-                        diagnosis.final_fault_category = request.json.get("ai_final_fault_category")
-                        diagnosis.final_solution = request.json.get("ai_final_solution")
-                        diagnosis.is_adopted = True
+                        if ai_adopted:
+                            diagnosis.final_fault_reason = request.json.get("ai_final_fault_reason")
+                            diagnosis.final_fault_category = request.json.get("ai_final_fault_category")
+                            diagnosis.final_solution = request.json.get("ai_final_solution")
+                            diagnosis.is_adopted = True
+                        else:
+                            diagnosis.is_adopted = False
                         diagnosis.save()
             except Exception as e:
                 return AjaxMsg(code=500, msg=f"派单失败，{e}")
