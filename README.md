@@ -18,6 +18,47 @@
 └── .gitignore
 ```
 
+## 系统架构图
+
+```mermaid
+flowchart LR
+    subgraph 客户端
+        B["浏览器<br/>Vue 3 + Element Plus"]
+    end
+
+    subgraph 部署["docker-compose 容器编排"]
+        subgraph 前端层
+            F["Nginx :80<br/>静态托管 + /api 反向代理"]
+        end
+        subgraph 应用层
+            DJ["Django 5.1 + DRF :8000<br/>业务 API · RBAC · JWT<br/>aiGateway AI 适配层"]
+            CE["Celery Worker<br/>异步任务：AI 诊断 / 向量同步"]
+        end
+        subgraph 数据层
+            MY[("MySQL 8 :3306<br/>业务数据")]
+            RE[("Redis 7 :6379<br/>缓存 DB10 · broker DB9")]
+            MI[("MinIO :9000<br/>文件对象存储")]
+            CH[("ChromaDB<br/>RAG 向量库")]
+        end
+        subgraph AI层
+            OL["Ollama :11434<br/>qwen3:8b 推理<br/>nomic-embed-text 向量化"]
+        end
+    end
+
+    B -->|HTTP| F
+    F -->|"/api 代理"| DJ
+    DJ -->|读写| MY
+    DJ -->|缓存| RE
+    DJ -->|文件上传下载| MI
+    DJ -->|检索 / 写入向量| CH
+    DJ -->|AI 推理<br/>OpenAI 兼容| OL
+    DJ -->|发布任务| CE
+    CE -.->|broker / 结果| RE
+    CE -->|异步 AI 诊断| OL
+    CE -->|验收后向量同步| CH
+    CE -->|读写| MY
+```
+
 ## 技术栈
 
 | 组件 | 版本 |
@@ -165,21 +206,50 @@ docker compose up -d --build
 
    其余菜单点击后均为"仅展示故障诊断功能，其他功能暂未开放"占位页。
 
+## 界面展示
+
+### 派单弹框：RAG 检索复用 + 实时 AI 诊断
+
+派单时后端自动检索系统中已有故障原因与历史已验证诊断（相似历史记录在上、AI 诊断结果在下），可直接采用；不满意时可点击「直接使用 AI 诊断」，基于故障描述实时调用本地大模型推理。
+
+![派单弹框](微信图片_20261210162233_3_2.png)
+
+### 手动创建维修工单（不满意 AI 诊断时）
+
+在派单弹框基础上，若用户对检索记录与 AI 诊断结果均不满意，可在故障申请页点击「手动创建维修工单」自行填写派单（表单默认隐藏，提交时诊断标记 `is_adopted=False`，不参与知识验证沉淀）。
+
+![不满意 AI 诊断时手动创建维修工单](微信图片_20261210170940_4_2.png)
+
 ## AI 故障诊断与 RAG 知识沉淀
 
 故障申请提交后自动进入诊断流程（未选择故障原因时）：
 
-```
-故障申请创建/修改
-  → ① 向量检索已有故障原因（Chroma fault_reason 集合）
-  → ② 检索已验证的历史诊断（Chroma verified_diagnosis 集合 + 同/相似型号粗筛）
-  → ③ 均未命中 → 异步调用本地大模型推理（aiGateway → Ollama qwen3:8b）
+```mermaid
+flowchart TD
+    A["故障申请创建 / 修改<br/>（未选择故障原因）"] --> B{"① 向量检索已有故障原因<br/>Chroma fault_reason 集合"}
+    B -->|未命中| C{"② 检索已验证历史诊断<br/>Chroma verified_diagnosis 集合<br/>同 / 相似型号粗筛"}
+    C -->|未命中| D["③ 异步调用本地大模型推理<br/>Celery → aiGateway → Ollama qwen3:8b"]
+    B -->|命中| R["写入 RepairRetrievalRecord<br/>（不覆盖诊断记录）"]
+    C -->|命中| R
+    D --> G["生成 RepairAIDiagnosis<br/>知识状态：raw"]
+    R --> P["前端派单弹窗<br/>采用该记录 / 直接使用 AI 诊断"]
+    G --> P
 ```
 
 - 检索命中结果写入 `RepairRetrievalRecord`（不覆盖诊断记录），前端派单弹窗可"采用该记录"或"直接使用AI诊断"
 - AI 诊断记录（`RepairAIDiagnosis`）知识状态机：**raw（原始）→ 采用（is_adopted）→ verified（验收通过）→ promoted（后期晋升知识库）**
 - 验收通过且被采纳的诊断自动向量化同步进 Chroma，供后续故障检索复用
 - 相关接口：`POST /api/maintenance/aidiagnosis/by_order`（按报修单 id 直接触发 AI 诊断，RBAC 白名单）
+
+### 诊断知识状态机
+
+```mermaid
+stateDiagram-v2
+    [*] --> raw: 生成 AI 诊断记录
+    raw --> adopted: 派单时采纳（is_adopted = True）
+    adopted --> verified: 工单验收通过<br/>Celery 异步向量化同步进 Chroma
+    verified --> promoted: 后期晋升知识库
+```
 
 ## API 认证说明
 
