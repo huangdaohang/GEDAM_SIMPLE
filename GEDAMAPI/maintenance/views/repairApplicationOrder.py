@@ -469,6 +469,11 @@ def repair_application_order_dispatch_task(request):
                         else:
                             diagnosis.is_adopted = False
                         diagnosis.save()
+
+                # 派单完成：向量检索命中记录已完成使命（无论是否被采纳），直接删除
+                RepairRetrievalRecord.objects.filter(
+                    application_order=order
+                ).delete()
             except Exception as e:
                 return AjaxMsg(code=500, msg=f"派单失败，{e}")
     return AjaxMsg(code=200, msg=f"成功派单{repair_count}个工单")
